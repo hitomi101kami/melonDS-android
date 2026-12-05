@@ -1,0 +1,485 @@
+diff --git a/app/src/main/cpp/MelonDS.cpp b/app/src/main/cpp/MelonDS.cpp
+index 90a36ea..e09ca96 100644
+--- a/app/src/main/cpp/MelonDS.cpp
++++ b/app/src/main/cpp/MelonDS.cpp
+@@ -153,6 +153,10 @@ namespace MelonDSAndroid
+         {
+             instance->loadMotionPakRetail();
+         }
++        else if (gbaSlotConfig->type == SEGA_CARD_READER)
++        {
++            instance->loadSegaCardReader();
++        }
+ 
+         return 0;
+     }
+@@ -190,6 +194,12 @@ namespace MelonDSAndroid
+             instance->releaseKey(key);
+     }
+ 
++    void swipeCard(const char* barcode, unsigned int length)
++    {
++        if (instance)
++            instance->swipeCard(barcode, length);
++    }
++
+     void updateMotionData(float ax, float ay, float az, float rx, float ry, float rz)
+     {
+         if (instance)
+diff --git a/app/src/main/cpp/MelonDS.h b/app/src/main/cpp/MelonDS.h
+index fd2d8cf..898a793 100644
+--- a/app/src/main/cpp/MelonDS.h
++++ b/app/src/main/cpp/MelonDS.h
+@@ -59,6 +59,7 @@ namespace MelonDSAndroid {
+     extern void pressKey(u32 key);
+     extern void releaseKey(u32 key);
+     extern void updateMotionData(float ax, float ay, float az, float rx, float ry, float rz);
++    extern void swipeCard(const char* barcode, unsigned int length);
+     extern void start();
+     extern u32 loop();
+     extern Frame* getPresentationFrame(std::optional<std::chrono::time_point<std::chrono::steady_clock>> deadline);
+diff --git a/app/src/main/cpp/MelonDSAndroidJNI.cpp b/app/src/main/cpp/MelonDSAndroidJNI.cpp
+index 85f64b4..b262372 100644
+--- a/app/src/main/cpp/MelonDSAndroidJNI.cpp
++++ b/app/src/main/cpp/MelonDSAndroidJNI.cpp
+@@ -31,6 +31,7 @@ enum GbaSlotType {
+     MEMORY_EXPANSION = 3,
+     MOTION_PAK_HOMEBREW = 4,
+     MOTION_PAK_RETAIL = 5,
++    SEGA_CARD_READER = 6,
+ };
+ 
+ void* emulate(void*);
+@@ -506,6 +507,20 @@ Java_me_magnum_melonds_MelonEmulator_updateMotionData(JNIEnv* env, jobject thiz,
+     MelonDSAndroid::updateMotionData(ax, ay, az, rx, ry, rz);
+ }
+ 
++JNIEXPORT void JNICALL
++Java_me_magnum_melonds_MelonEmulator_swipeCard(JNIEnv* env, jobject thiz, jstring barcode)
++{
++    if (barcode == nullptr)
++        return;
++
++    const char* code = env->GetStringUTFChars(barcode, nullptr);
++    if (code == nullptr)
++        return;
++
++    MelonDSAndroid::swipeCard(code, (unsigned int) env->GetStringUTFLength(barcode));
++    env->ReleaseStringUTFChars(barcode, code);
++}
++
+ JNIEXPORT jboolean JNICALL
+ Java_me_magnum_melonds_MelonEmulator_takeScreenshot(JNIEnv* env, jobject thiz)
+ {
+@@ -598,6 +613,10 @@ MelonDSAndroid::RomGbaSlotConfig* buildGbaSlotConfig(GbaSlotType slotType, const
+     {
+         return (MelonDSAndroid::RomGbaSlotConfig*) new MelonDSAndroid::RomGbaSlotMotionPakRetail;
+     }
++    else if (slotType == GbaSlotType::SEGA_CARD_READER)
++    {
++        return (MelonDSAndroid::RomGbaSlotConfig*) new MelonDSAndroid::RomGbaSlotSegaCardReader;
++    }
+     else
+     {
+         return (MelonDSAndroid::RomGbaSlotConfig*) new MelonDSAndroid::RomGbaSlotConfigNone;
+diff --git a/app/src/main/cpp/MelonInstance.cpp b/app/src/main/cpp/MelonInstance.cpp
+index 7bad095..24653a0 100644
+--- a/app/src/main/cpp/MelonInstance.cpp
++++ b/app/src/main/cpp/MelonInstance.cpp
+@@ -240,6 +240,17 @@ void MelonInstance::loadMotionPakRetail()
+     nds->SetGBACart(std::move(motionPakCart));
+ }
+ 
++void MelonInstance::loadSegaCardReader()
++{
++    auto cardReaderCart = GBACart::LoadAddon(GBAAddon_SegaCardReader, this);
++    nds->SetGBACart(std::move(cardReaderCart));
++}
++
++void MelonInstance::swipeCard(const char* barcode, u32 length)
++{
++    nds->GBACartSlot.SwipeCard(barcode, length);
++}
++
+ bool MelonInstance::bootFirmware()
+ {
+     if (nds->NeedsDirectBoot())
+diff --git a/app/src/main/cpp/MelonInstance.h b/app/src/main/cpp/MelonInstance.h
+index ffca758..1e59db8 100644
+--- a/app/src/main/cpp/MelonInstance.h
++++ b/app/src/main/cpp/MelonInstance.h
+@@ -35,6 +35,8 @@ public:
+     void loadGbaMemoryExpansion();
+     void loadMotionPakHomebrew();
+     void loadMotionPakRetail();
++    void loadSegaCardReader();
++    void swipeCard(const char* barcode, u32 length);
+     bool bootFirmware();
+     void start();
+     void reset();
+diff --git a/app/src/main/cpp/RomGbaSlotConfig.h b/app/src/main/cpp/RomGbaSlotConfig.h
+index e7144a0..7009945 100644
+--- a/app/src/main/cpp/RomGbaSlotConfig.h
++++ b/app/src/main/cpp/RomGbaSlotConfig.h
+@@ -11,7 +11,8 @@ namespace MelonDSAndroid
+         RUMBLE_PAK = 2,
+         MEMORY_EXPANSION = 3,
+         MOTION_PAK_HOMEBREW = 4,
+-        MOTION_PAK_RETAIL = 5
++        MOTION_PAK_RETAIL = 5,
++        SEGA_CARD_READER = 6
+     } ;
+ 
+     struct RomGbaSlotConfig {
+@@ -43,6 +44,10 @@ namespace MelonDSAndroid
+     struct RomGbaSlotMotionPakRetail {
+         RomGbaSlotConfig _base = { .type = RomGbaSlotConfigType::MOTION_PAK_RETAIL };
+     };
++
++    struct RomGbaSlotSegaCardReader {
++        RomGbaSlotConfig _base = { .type = RomGbaSlotConfigType::SEGA_CARD_READER };
++    };
+ }
+ 
+ #endif //ROMGBASLOTCONFIG_H
+diff --git a/app/src/main/java/me/magnum/melonds/MelonEmulator.kt b/app/src/main/java/me/magnum/melonds/MelonEmulator.kt
+index 8ebff73..9726aa1 100644
+--- a/app/src/main/java/me/magnum/melonds/MelonEmulator.kt
++++ b/app/src/main/java/me/magnum/melonds/MelonEmulator.kt
+@@ -45,6 +45,7 @@ object MelonEmulator {
+         MEMORY_EXPANSION,
+         MOTION_PAK_HOMEBREW,
+         MOTION_PAK_RETAIL,
++        SEGA_CARD_READER,
+     }
+ 
+ 	external fun setupEmulator(
+@@ -138,4 +139,9 @@ object MelonEmulator {
+     external fun updateEmulatorConfiguration(emulatorConfiguration: EmulatorConfiguration)
+ 
+     external fun updateMotionData(ax: Float, ay: Float, az: Float, rx: Float, ry: Float, rz: Float)
++
++    /**
++     * Swipes a card through the Sega Card Reader (GBA slot). Does nothing if the reader is not inserted.
++     */
++    external fun swipeCard(barcode: String)
+ }
+diff --git a/app/src/main/java/me/magnum/melonds/domain/model/rom/config/RomGbaSlotConfig.kt b/app/src/main/java/me/magnum/melonds/domain/model/rom/config/RomGbaSlotConfig.kt
+index 66b80aa..eb9e617 100644
+--- a/app/src/main/java/me/magnum/melonds/domain/model/rom/config/RomGbaSlotConfig.kt
++++ b/app/src/main/java/me/magnum/melonds/domain/model/rom/config/RomGbaSlotConfig.kt
+@@ -9,4 +9,5 @@ sealed class RomGbaSlotConfig {
+     data object RumblePak : RomGbaSlotConfig()
+     data object MotionPakHomebrew : RomGbaSlotConfig()
+     data object MotionPakRetail : RomGbaSlotConfig()
++    data object SegaCardReader : RomGbaSlotConfig()
+ }
+diff --git a/app/src/main/java/me/magnum/melonds/domain/services/EmulatorManager.kt b/app/src/main/java/me/magnum/melonds/domain/services/EmulatorManager.kt
+index 91c513f..33318a8 100644
+--- a/app/src/main/java/me/magnum/melonds/domain/services/EmulatorManager.kt
++++ b/app/src/main/java/me/magnum/melonds/domain/services/EmulatorManager.kt
+@@ -47,6 +47,8 @@ interface EmulatorManager {
+ 
+     suspend fun takeScreenshot(): Boolean
+ 
++    fun swipeCard(barcode: String)
++
+     fun stopEmulator()
+ 
+     fun cleanEmulator()
+diff --git a/app/src/main/java/me/magnum/melonds/impl/dtos/rom/RomGbaSlotConfigDto.kt b/app/src/main/java/me/magnum/melonds/impl/dtos/rom/RomGbaSlotConfigDto.kt
+index 98e4c66..8314b23 100644
+--- a/app/src/main/java/me/magnum/melonds/impl/dtos/rom/RomGbaSlotConfigDto.kt
++++ b/app/src/main/java/me/magnum/melonds/impl/dtos/rom/RomGbaSlotConfigDto.kt
+@@ -17,7 +17,7 @@ data class RomGbaSlotConfigDto(
+ ) {
+ 
+     enum class Type {
+-        None, GbaRom, RumblePak, MemoryExpansion, MotionPakHomebrew, MotionPakRetail
++        None, GbaRom, RumblePak, MemoryExpansion, MotionPakHomebrew, MotionPakRetail, SegaCardReader
+     }
+ 
+     fun toModel(): RomGbaSlotConfig {
+@@ -31,6 +31,7 @@ data class RomGbaSlotConfigDto(
+             Type.MemoryExpansion -> RomGbaSlotConfig.MemoryExpansion
+             Type.MotionPakHomebrew -> RomGbaSlotConfig.MotionPakHomebrew
+             Type.MotionPakRetail -> RomGbaSlotConfig.MotionPakRetail
++            Type.SegaCardReader -> RomGbaSlotConfig.SegaCardReader
+         }
+     }
+ 
+@@ -51,6 +52,7 @@ data class RomGbaSlotConfigDto(
+                 RomGbaSlotConfig.MemoryExpansion -> Type.MemoryExpansion
+                 RomGbaSlotConfig.MotionPakHomebrew -> Type.MotionPakHomebrew
+                 RomGbaSlotConfig.MotionPakRetail -> Type.MotionPakRetail
++                RomGbaSlotConfig.SegaCardReader -> Type.SegaCardReader
+             }
+         }
+     }
+diff --git a/app/src/main/java/me/magnum/melonds/impl/emulator/AndroidEmulatorManager.kt b/app/src/main/java/me/magnum/melonds/impl/emulator/AndroidEmulatorManager.kt
+index afe4f23..7e69f50 100644
+--- a/app/src/main/java/me/magnum/melonds/impl/emulator/AndroidEmulatorManager.kt
++++ b/app/src/main/java/me/magnum/melonds/impl/emulator/AndroidEmulatorManager.kt
+@@ -106,6 +106,7 @@ class AndroidEmulatorManager(
+                 RomGbaSlotConfig.RumblePak -> MelonEmulator.GbaSlotType.RUMBLE_PAK
+                 RomGbaSlotConfig.MotionPakHomebrew -> MelonEmulator.GbaSlotType.MOTION_PAK_HOMEBREW
+                 RomGbaSlotConfig.MotionPakRetail -> MelonEmulator.GbaSlotType.MOTION_PAK_RETAIL
++                RomGbaSlotConfig.SegaCardReader -> MelonEmulator.GbaSlotType.SEGA_CARD_READER
+             }
+ 
+             val loadResult = MelonEmulator.loadRom(
+@@ -213,6 +214,10 @@ class AndroidEmulatorManager(
+         MelonEmulator.takeScreenshot()
+     }
+ 
++    override fun swipeCard(barcode: String) {
++        MelonEmulator.swipeCard(barcode)
++    }
++
+     override fun stopEmulator() {
+         MelonEmulator.stopEmulation()
+         cameraManager.stopCurrentCameraSource()
+diff --git a/app/src/main/java/me/magnum/melonds/parcelables/RomGbaSlotConfigParcelable.kt b/app/src/main/java/me/magnum/melonds/parcelables/RomGbaSlotConfigParcelable.kt
+index 1b54fb9..136663d 100644
+--- a/app/src/main/java/me/magnum/melonds/parcelables/RomGbaSlotConfigParcelable.kt
++++ b/app/src/main/java/me/magnum/melonds/parcelables/RomGbaSlotConfigParcelable.kt
+@@ -21,6 +21,7 @@ class RomGbaSlotConfigParcelable : Parcelable {
+             TYPE_MEMORY_EXPANSION -> RomGbaSlotConfig.MemoryExpansion
+             TYPE_MOTION_PAK_HOMEBREW -> RomGbaSlotConfig.MotionPakHomebrew
+             TYPE_MOTION_PAK_RETAIL -> RomGbaSlotConfig.MotionPakRetail
++            TYPE_SEGA_CARD_READER -> RomGbaSlotConfig.SegaCardReader
+             else -> throw UnsupportedOperationException("Unsupported GBA slot type: $type")
+         }
+     }
+@@ -37,6 +38,7 @@ class RomGbaSlotConfigParcelable : Parcelable {
+             is RomGbaSlotConfig.MemoryExpansion -> parcel.writeInt(TYPE_MEMORY_EXPANSION)
+             RomGbaSlotConfig.MotionPakHomebrew -> parcel.writeInt(TYPE_MOTION_PAK_HOMEBREW)
+             RomGbaSlotConfig.MotionPakRetail -> parcel.writeInt(TYPE_MOTION_PAK_RETAIL)
++            RomGbaSlotConfig.SegaCardReader -> parcel.writeInt(TYPE_SEGA_CARD_READER)
+         }
+     }
+ 
+@@ -51,6 +53,7 @@ class RomGbaSlotConfigParcelable : Parcelable {
+         private const val TYPE_RUMBLE_PAK = 3
+         private const val TYPE_MOTION_PAK_HOMEBREW = 4
+         private const val TYPE_MOTION_PAK_RETAIL = 5
++        private const val TYPE_SEGA_CARD_READER = 6
+ 
+         override fun createFromParcel(parcel: Parcel): RomGbaSlotConfigParcelable {
+             return RomGbaSlotConfigParcelable(parcel)
+diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
+index d5b8e4b..f2755b5 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
+@@ -15,6 +15,8 @@ import android.view.View
+ import android.view.ViewGroup
+ import android.view.Window
+ import android.view.WindowManager
++import android.widget.EditText
++import android.text.InputFilter
+ import android.widget.Toast
+ import androidx.activity.OnBackPressedCallback
+ import androidx.activity.result.contract.ActivityResultContracts
+@@ -521,6 +523,7 @@ class EmulatorActivity : AppCompatActivity() {
+                             activeOverlays.addActiveOverlay(EmulatorOverlay.ACHIEVEMENTS_DIALOG)
+                             showAchievementList.value = true
+                         }
++                        EmulatorUiEvent.ShowSwipeCardDialog -> showSwipeCardDialog()
+                         EmulatorUiEvent.ShowPendingSubmissionsDialog -> {
+                             activeOverlays.addActiveOverlay(EmulatorOverlay.PENDING_SUBMISSION_CONFIRM_EXIT)
+                             showPendingSubmissionsDialog.value = true
+@@ -947,6 +950,36 @@ class EmulatorActivity : AppCompatActivity() {
+             .show()
+     }
+ 
++    private fun showSwipeCardDialog() {
++        val input = EditText(this).apply {
++            setSingleLine()
++            hint = getString(R.string.card_code_hint)
++            filters = arrayOf(InputFilter.LengthFilter(16))
++        }
++
++        activeOverlays.addActiveOverlay(EmulatorOverlay.SWIPE_CARD_DIALOG)
++        AlertDialog.Builder(this)
++            .setTitle(R.string.swipe_card)
++            .setView(input)
++            .setPositiveButton(R.string.swipe_card_confirm) { _, _ ->
++                val code = input.text.toString().trim()
++                if (code.isNotEmpty()) {
++                    viewModel.swipeCard(code)
++                }
++                viewModel.resumeEmulator()
++            }
++            .setNegativeButton(R.string.cancel) { dialog, _ ->
++                dialog.cancel()
++            }
++            .setOnDismissListener {
++                activeOverlays.removeActiveOverlay(EmulatorOverlay.SWIPE_CARD_DIALOG)
++            }
++            .setOnCancelListener {
++                viewModel.resumeEmulator()
++            }
++            .show()
++    }
++
+     private fun showRomLoadErrorDialog() {
+         activeOverlays.addActiveOverlay(EmulatorOverlay.ROM_LOAD_ERROR_DIALOG)
+         AlertDialog.Builder(this)
+diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorViewModel.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorViewModel.kt
+index 960d29f..6af15fc 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorViewModel.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorViewModel.kt
+@@ -44,6 +44,7 @@ import me.magnum.melonds.domain.model.Cheat
+ import me.magnum.melonds.domain.model.ConsoleType
+ import me.magnum.melonds.domain.model.FpsCounterPosition
+ import me.magnum.melonds.domain.model.RomInfo
++import me.magnum.melonds.domain.model.rom.config.RomGbaSlotConfig
+ import me.magnum.melonds.domain.model.RuntimeBackground
+ import me.magnum.melonds.domain.model.SaveStateSlot
+ import me.magnum.melonds.domain.model.emulator.EmulatorEvent
+@@ -348,6 +349,10 @@ class EmulatorViewModel @Inject constructor(
+         }
+     }
+ 
++    fun swipeCard(barcode: String) {
++        emulatorManager.swipeCard(barcode)
++    }
++
+     fun pauseEmulator(showPauseMenu: Boolean) {
+         sessionCoroutineScope.launch {
+             emulatorManager.pauseEmulator()
+@@ -453,6 +458,7 @@ class EmulatorViewModel @Inject constructor(
+                         }
+                     }
+                     RomPauseMenuOption.VIEW_ACHIEVEMENTS -> _uiEvent.tryEmit(EmulatorUiEvent.ShowAchievementList)
++                    RomPauseMenuOption.SWIPE_CARD -> _uiEvent.tryEmit(EmulatorUiEvent.ShowSwipeCardDialog)
+                     RomPauseMenuOption.RESET -> resetEmulator()
+                     RomPauseMenuOption.EXIT -> exitEmulator(force = false)
+                 }
+@@ -1000,6 +1006,7 @@ class EmulatorViewModel @Inject constructor(
+             RomPauseMenuOption.LOAD_STATE -> emulatorSession.areSaveStateLoadsAllowed()
+             RomPauseMenuOption.CHEATS -> emulatorSession.areCheatsEnabled()
+             RomPauseMenuOption.VIEW_ACHIEVEMENTS -> emulatorSession.areRetroAchievementsEnabled()
++            RomPauseMenuOption.SWIPE_CARD -> (_emulatorState.value as? EmulatorState.RunningRom)?.rom?.config?.gbaSlotConfig is RomGbaSlotConfig.SegaCardReader
+             else -> true
+         }
+     }
+diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt
+index 220d6a9..13a6b1e 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt
+@@ -10,4 +10,5 @@ enum class EmulatorOverlay {
+     SWITCH_NEW_ROM_DIALOG,
+     ACHIEVEMENTS_DIALOG,
+     PENDING_SUBMISSION_CONFIRM_EXIT,
++    SWIPE_CARD_DIALOG,
+ }
+\ No newline at end of file
+diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorUiEvent.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorUiEvent.kt
+index 084098a..d3ae37e 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorUiEvent.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorUiEvent.kt
+@@ -19,6 +19,7 @@ sealed class EmulatorUiEvent {
+         }
+     }
+     data object ShowAchievementList : EmulatorUiEvent()
++    data object ShowSwipeCardDialog : EmulatorUiEvent()
+     data object ShowPendingSubmissionsDialog : EmulatorUiEvent()
+     data object CloseEmulator : EmulatorUiEvent()
+ }
+\ No newline at end of file
+diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/rom/RomPauseMenuOption.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/rom/RomPauseMenuOption.kt
+index ea39548..dfd5395 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/emulator/rom/RomPauseMenuOption.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/emulator/rom/RomPauseMenuOption.kt
+@@ -10,6 +10,7 @@ enum class RomPauseMenuOption(override val textResource: Int) : PauseMenuOption
+     REWIND(R.string.rewind),
+     CHEATS(R.string.cheats),
+     VIEW_ACHIEVEMENTS(R.string.achievements),
++    SWIPE_CARD(R.string.swipe_card),
+     RESET(R.string.reset),
+     EXIT(R.string.exit)
+ }
+\ No newline at end of file
+diff --git a/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsUiMapper.kt b/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsUiMapper.kt
+index baf80ef..1a25493 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsUiMapper.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsUiMapper.kt
+@@ -36,6 +36,7 @@ class RomDetailsUiMapper(
+             is RomGbaSlotConfig.MemoryExpansion -> RomGbaSlotConfigUiModel(type = RomGbaSlotConfigUiModel.Type.MemoryExpansion)
+             RomGbaSlotConfig.MotionPakHomebrew -> RomGbaSlotConfigUiModel(type = RomGbaSlotConfigUiModel.Type.MotionPakHomebrew)
+             RomGbaSlotConfig.MotionPakRetail -> RomGbaSlotConfigUiModel(type = RomGbaSlotConfigUiModel.Type.MotionPakRetail)
++            RomGbaSlotConfig.SegaCardReader -> RomGbaSlotConfigUiModel(type = RomGbaSlotConfigUiModel.Type.SegaCardReader)
+         }
+     }
+ }
+diff --git a/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsViewModel.kt b/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsViewModel.kt
+index 4e6038c..5324a1f 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsViewModel.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/romdetails/RomDetailsViewModel.kt
+@@ -66,6 +66,7 @@ class RomDetailsViewModel @Inject constructor(
+                     RomGbaSlotConfigUiModel.Type.MemoryExpansion -> RomGbaSlotConfig.MemoryExpansion
+                     RomGbaSlotConfigUiModel.Type.MotionPakHomebrew -> RomGbaSlotConfig.MotionPakHomebrew
+                     RomGbaSlotConfigUiModel.Type.MotionPakRetail -> RomGbaSlotConfig.MotionPakRetail
++                    RomGbaSlotConfigUiModel.Type.SegaCardReader -> RomGbaSlotConfig.SegaCardReader
+                 }
+                 it.copy(gbaSlotConfig = newGbaSlotConfig)
+             }
+diff --git a/app/src/main/java/me/magnum/melonds/ui/romdetails/model/RomGbaSlotConfigUiModel.kt b/app/src/main/java/me/magnum/melonds/ui/romdetails/model/RomGbaSlotConfigUiModel.kt
+index f6823c6..d8eaa5e 100644
+--- a/app/src/main/java/me/magnum/melonds/ui/romdetails/model/RomGbaSlotConfigUiModel.kt
++++ b/app/src/main/java/me/magnum/melonds/ui/romdetails/model/RomGbaSlotConfigUiModel.kt
+@@ -7,6 +7,6 @@ data class RomGbaSlotConfigUiModel(
+ ) {
+ 
+     enum class Type {
+-        None, GbaRom, RumblePak, MemoryExpansion, MotionPakHomebrew, MotionPakRetail
++        None, GbaRom, RumblePak, MemoryExpansion, MotionPakHomebrew, MotionPakRetail, SegaCardReader
+     }
+ }
+diff --git a/app/src/main/res/values-b+it/strings.xml b/app/src/main/res/values-b+it/strings.xml
+index 095de0e..b67975f 100644
+--- a/app/src/main/res/values-b+it/strings.xml
++++ b/app/src/main/res/values-b+it/strings.xml
+@@ -409,6 +409,7 @@
+         <item>Espansione di memoria</item>
+         <item>Motion Pak (Homebrew)</item>
+         <item>Motion Pak (Retail)</item>
++        <item>Sega Card Reader</item>
+     </string-array>
+ 
+     <string-array name="console_type_options">
+diff --git a/app/src/main/res/values-b+ru/strings.xml b/app/src/main/res/values-b+ru/strings.xml
+index cfcfb8f..dae048a 100644
+--- a/app/src/main/res/values-b+ru/strings.xml
++++ b/app/src/main/res/values-b+ru/strings.xml
+@@ -508,6 +508,7 @@
+         <item>Расширение памяти</item>
+         <item>Motion Pak (Homebrew)</item>
+         <item>Motion Pak (Retail)</item>
++        <item>Sega Card Reader</item>
+     </string-array>
+     
+     <string-array name="console_type_options">
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 1cff217..9f9694f 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -151,6 +151,9 @@
+ 
+     <string name="pause">Pause</string>
+     <string name="achievements">Achievements</string>
++    <string name="swipe_card">Swipe card</string>
++    <string name="swipe_card_confirm">Swipe</string>
++    <string name="card_code_hint">Card code (up to 16 characters)</string>
+     <string name="reset">Reset</string>
+     <string name="exit">Exit</string>
+ 
+@@ -519,6 +522,7 @@
+         <item>Memory expansion</item>
+         <item>Motion Pak (Homebrew)</item>
+         <item>Motion Pak (Retail)</item>
++        <item>Sega Card Reader</item>
+     </string-array>
+ 
+     <string-array name="console_type_options">
