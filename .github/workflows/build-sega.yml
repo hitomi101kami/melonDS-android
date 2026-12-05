@@ -1,0 +1,39 @@
+name: Build Sega Card Reader APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply app patch
+        run: git apply --whitespace=nowarn app-sega-card-reader.patch
+
+      - name: Patch melonDS-android-lib
+        run: python3 apply_lib_patch.py melonDS-android-lib
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: zulu
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Build debug APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleGitHubProdDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: melonDS-sega-card-reader-apk
+          path: app/build/outputs/apk/**/*.apk
