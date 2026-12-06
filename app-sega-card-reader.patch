@@ -268,19 +268,24 @@ index 1b54fb9..136663d 100644
          override fun createFromParcel(parcel: Parcel): RomGbaSlotConfigParcelable {
              return RomGbaSlotConfigParcelable(parcel)
 diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
-index d5b8e4b..f2755b5 100644
+index d5b8e4b..ad763f5 100644
 --- a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
 +++ b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
-@@ -15,6 +15,8 @@ import android.view.View
+@@ -15,6 +15,13 @@ import android.view.View
  import android.view.ViewGroup
  import android.view.Window
  import android.view.WindowManager
 +import android.widget.EditText
++import android.widget.ListView
++import android.widget.LinearLayout
++import android.widget.ArrayAdapter
++import android.text.TextWatcher
++import android.text.Editable
 +import android.text.InputFilter
  import android.widget.Toast
  import androidx.activity.OnBackPressedCallback
  import androidx.activity.result.contract.ActivityResultContracts
-@@ -521,6 +523,7 @@ class EmulatorActivity : AppCompatActivity() {
+@@ -521,6 +528,7 @@ class EmulatorActivity : AppCompatActivity() {
                              activeOverlays.addActiveOverlay(EmulatorOverlay.ACHIEVEMENTS_DIALOG)
                              showAchievementList.value = true
                          }
@@ -288,28 +293,59 @@ index d5b8e4b..f2755b5 100644
                          EmulatorUiEvent.ShowPendingSubmissionsDialog -> {
                              activeOverlays.addActiveOverlay(EmulatorOverlay.PENDING_SUBMISSION_CONFIRM_EXIT)
                              showPendingSubmissionsDialog.value = true
-@@ -947,6 +950,36 @@ class EmulatorActivity : AppCompatActivity() {
+@@ -947,6 +955,76 @@ class EmulatorActivity : AppCompatActivity() {
              .show()
      }
  
 +    private fun showSwipeCardDialog() {
++        val cards = SegaCards.load(this)
++        val density = resources.displayMetrics.density
++        val padding = (16 * density).toInt()
++
 +        val input = EditText(this).apply {
 +            setSingleLine()
-+            hint = getString(R.string.card_code_hint)
++            hint = getString(R.string.swipe_card_search_hint)
 +            filters = arrayOf(InputFilter.LengthFilter(16))
 +        }
++        val listView = ListView(this)
++        val container = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(padding, padding / 2, padding, 0)
++            addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++            addView(listView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.5).toInt()))
++        }
++
++        // Each entry is a pair of (text shown, barcode to swipe)
++        val entries = mutableListOf<Pair<String, String>>()
++        val adapter = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, mutableListOf<String>())
++        listView.adapter = adapter
++
++        fun refreshList(query: String) {
++            entries.clear()
++            if (query.isNotBlank()) {
++                entries.add(getString(R.string.swipe_card_use_typed_code, query) to query)
++            }
++            cards.filter { query.isBlank() || it.matches(query) }.forEach {
++                entries.add(it.displayName to it.barcode)
++            }
++            adapter.clear()
++            adapter.addAll(entries.map { it.first })
++            adapter.notifyDataSetChanged()
++        }
++        refreshList("")
++
++        input.addTextChangedListener(object : TextWatcher {
++            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
++            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
++            override fun afterTextChanged(s: Editable?) {
++                refreshList(s?.toString()?.trim().orEmpty())
++            }
++        })
 +
 +        activeOverlays.addActiveOverlay(EmulatorOverlay.SWIPE_CARD_DIALOG)
-+        AlertDialog.Builder(this)
++        val dialog = AlertDialog.Builder(this)
 +            .setTitle(R.string.swipe_card)
-+            .setView(input)
-+            .setPositiveButton(R.string.swipe_card_confirm) { _, _ ->
-+                val code = input.text.toString().trim()
-+                if (code.isNotEmpty()) {
-+                    viewModel.swipeCard(code)
-+                }
-+                viewModel.resumeEmulator()
-+            }
++            .setView(container)
 +            .setNegativeButton(R.string.cancel) { dialog, _ ->
 +                dialog.cancel()
 +            }
@@ -319,7 +355,16 @@ index d5b8e4b..f2755b5 100644
 +            .setOnCancelListener {
 +                viewModel.resumeEmulator()
 +            }
-+            .show()
++            .create()
++
++        listView.setOnItemClickListener { _, _, position, _ ->
++            entries.getOrNull(position)?.let { (_, barcode) ->
++                viewModel.swipeCard(barcode)
++                viewModel.resumeEmulator()
++                dialog.dismiss()
++            }
++        }
++        dialog.show()
 +    }
 +
      private fun showRomLoadErrorDialog() {
@@ -364,6 +409,60 @@ index 960d29f..6af15fc 100644
              else -> true
          }
      }
+diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/SegaCards.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/SegaCards.kt
+new file mode 100644
+index 0000000..a930697
+--- /dev/null
++++ b/app/src/main/java/me/magnum/melonds/ui/emulator/SegaCards.kt
+@@ -0,0 +1,48 @@
++package me.magnum.melonds.ui.emulator
++
++import android.content.Context
++import me.magnum.melonds.R
++
++/**
++ * A card that can be swiped through the Sega Card Reader.
++ *
++ * @param label short identifier (e.g. "H001"). May be empty.
++ * @param name card name.
++ * @param barcode barcode exactly as the reader would return it (asterisks included).
++ */
++data class SegaCard(val label: String, val name: String, val barcode: String) {
++
++    val displayName: String
++        get() = if (label.isEmpty()) name else "$label  $name"
++
++    fun matches(query: String): Boolean {
++        return displayName.contains(query, ignoreCase = true) || barcode.contains(query, ignoreCase = true)
++    }
++}
++
++object SegaCards {
++
++    private var cachedCards: List<SegaCard>? = null
++
++    fun load(context: Context): List<SegaCard> {
++        cachedCards?.let { return it }
++
++        val cards = mutableListOf<SegaCard>()
++        listOf(R.raw.sega_cards_love_and_berry).forEach { resId ->
++            context.resources.openRawResource(resId).bufferedReader(Charsets.UTF_8).useLines { lines ->
++                lines.forEach { line ->
++                    if (line.isBlank() || line.startsWith("#")) {
++                        return@forEach
++                    }
++                    val parts = line.split('|', limit = 3)
++                    if (parts.size == 3) {
++                        cards.add(SegaCard(parts[0], parts[1], parts[2]))
++                    }
++                }
++            }
++        }
++
++        cachedCards = cards
++        return cards
++    }
++}
 diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt
 index 220d6a9..13a6b1e 100644
 --- a/app/src/main/java/me/magnum/melonds/ui/emulator/model/EmulatorOverlay.kt
@@ -437,6 +536,305 @@ index f6823c6..d8eaa5e 100644
 +        None, GbaRom, RumblePak, MemoryExpansion, MotionPakHomebrew, MotionPakRetail, SegaCardReader
      }
  }
+diff --git a/app/src/main/res/raw/sega_cards_love_and_berry.txt b/app/src/main/res/raw/sega_cards_love_and_berry.txt
+new file mode 100644
+index 0000000..2e1771a
+--- /dev/null
++++ b/app/src/main/res/raw/sega_cards_love_and_berry.txt
+@@ -0,0 +1,293 @@
++# Oshare Majo Love and Berry DS Collection (HCV-1000 barcodes)
++# label|name|barcode  (barcode is sent exactly as written, asterisks included)
++DS|DSコレクションカード【H】|*OHP5FJW5S9G*
++DS|DSコレクションカード【D】|*OHC-LIW5SOG*
++DS|DSコレクションカード【F】|*OHPYAQW5SBG*
++DS|マジカルデコレカード|*OHC-7EW4%FG*
++S001|ミラクルファンデーション|*OUSG.TRI2WD*
++S002|マジカルヘアカラー|*OUMPDGRI28D*
++S003|ミラクルヘアカラー|*OUSGK1RI2ID*
++S004|マジカルタイムプラス|*OUMQNQE0JXD*
++S005|ミラクルフットカラー|*OUSHRDRI29D*
++S006|ミラクルアイウェア|*OUUTSA3A-7D*
++S007|マジカルアイウェア|*OUVBWN3A-VD*
++S008|ゴージャスアイウェア|*OHAC-SBLTCG*
++S009|マジカルハットカラー|*OHCSPPW4%3G*
++H001|さらさらロング|*OUMLMHQ697D*
++H002|さわやかポニーテール|*OUMMJSQ69TD*
++H003|おひめさまヘア|*OUSGKGQ697D*
++H004|ホットバンダナ|*OUSG.6QG9GD*
++H005|マリンヘア|*OUSHROQ69WD*
++H006|クールニット|*OUMQN9DVFHD*
++H007|たてまきガーリーヘア|*OUSHERQ69TD*
++H008|ロングアップヘア|*O3B36NFU7JG*
++H009|げんきっ子ヘア|*OUMQ9BQ698D*
++H010|ぴょん×２あみこみヘア|*OUSHPJQ699D*
++H011|プリティたてロール|*OUMPDRQ69VD*
++H012|ポンパドールショート|*OUMQUUQ69SD*
++H013|モンキーショートヘア|*OUML48Q69GD*
++H014|スパイシーよこむすび|*OUSOABQ696D*
++H015|アメカジキャップ|*OUMP CQRR2D*
++H016|ふんわりセミロング|*OUSPY5Q69GD*
++H017|くるりんマジックカール|*OUMQG0Q69JD*
++H018|プチおだんごヘア|*OUSG.6Q69ID*
++H019|ぱつんとバングスヘア|*OUSHI3Q69FD*
++H020|リボンキャスケット|*OUSHF%QWEFD*
++H021|クールビューティーヘア|*OUMQZEQ695D*
++H022|ファンキーアフロ|*OUUGO0FU6CD*
++H023|はなやかヴィーナスヘア|*OUUGBBFU66D*
++H024|チェーンストロー|*OUVBVW46UUD*
++H025|M×2サイドカール|*OUVRSWFU6SD*
++H026|オリエンタルシニヨン|*OUUFQJFU64D*
++H027|そとまきワンレグヘア|*OUVNTOFU6UD*
++H028|ピクシーニットキャップ|*OUUTWV4G1XD*
++H029|あみこみウェービーヘア|*OUVNLJFU62D*
++H030|ロマンスウェーブヘア|*OUVN36FU6GD*
++H031|モコ×2ラブリーヘア|*OHAETI558XG*
++H032|キリっとカウガール|*OH005T4DBEG*
++H033|プリティウルフ|*OH0ALX55PNG*
++H034|みつあみポップヘア|*OH0CVW558KG*
++H035|あげあげパイナップル|*OHNDGZFH0HG*
++H036|しなやかセレブ|*OH0QDKFH0IG*
++H037|メロンサンバイザー|*OH0D.NFAJ8G*
++H038|ダンシングショートヘア|*OHNQLFFH0TG*
++H039|ツンツンおちゃめヘア|*OHN0ECFH0UG*
++H040|アクティブドレッド|*OHP5T-MQTTG*
++H041|キューティーカール|*OHPFY-MI3QG*
++H042|ツイストスティックヘア|*OHPYDTMI3DG*
++H043|そよかぜカールヘア|*OHPFVPMI33G*
++H044|ふんわりマッシュベレー|*OHC-VEMQTGG*
++H045|クリッポンヘア|*OHRJ.5K.6AG*
++H046|おさんぽニット|*OH27-WKXQEG*
++H047|ミスティレーヌヘア|*OH2H59K.6NG*
++H048|クロスハンチング|*OHR95VKXQ5G*
++H049|あみ×2ハーフカット|*OHRJXGK.D%G*
++LH-003|クレオパトラヘア|*ONHSUEAC-2A *
++LH-005|しとやかハット|*ONHCUUA4WXA*
++D001|ラブリーストロベリー|*OUSG.QC6BVD*
++D002|プリントルーズ|*OUSHY67K2ID*
++D003|ジャスミンドレス|*OUMQ9A7UJ2D*
++D004|ふんわりパステル|*OUMQUGCTU7D*
++D005|パステルフルーティー|*OUSHF07AUCD*
++D006|ピタＴガール|*OUMQ9N7KVPD*
++D007|メタリックダウン|*OUSG.P72VQD*
++D008|フェアリーリーフ|*OUMQJE7H84D*
++D009|きらパールドレス|*OUMP BCVI5D*
++D010|ピチパーカーニット|*OUSO3B7K29D*
++D011|花いっぱいドレス|*O3BT5JSQW3G*
++D012|ムーンチャイナ|*OUSHFJCDH1D*
++D013|クールレインボー|*O3OH9PFAWRG*
++D014|ルーズセーター|*OUSHPICGB1D*
++D015|キャンディーダボ|*OUSHSUCWBAD*
++D016|ダボッとジップアップ|*O3OH4749GJG*
++D017|スポＭＩＸジャンパー|*OUSHIS7KVQD*
++D018|パイナップルサマー|*O3BG81SDILG*
++D019|カジュアルポップ|*O3OUGUFAQUG*
++D020|ミリタリーガール|*O3BTXESD.6G*
++D021|ファンシーマーガレット|*O3BTXES-37G*
++D022|キューティーピンクドレス|*O3OU2GS-09G*
++D023|アクティブパーカー|*O3OHEJ49G9G*
++D024|そらいろドレス|*O3BT1FSVNNG*
++D025|キラリンパープル|*OUSG.77NCKD*
++D026|トロピカルスノー|*O3BG8146VDG*
++D027|だん×２フリルキャミ|*O3OHE8SOVCG*
++D028|レーシーフリル|*O3OH9CFC08G*
++D029|ハニードレープ|*OUSG.CCDP5D*
++D030|ピチダボスタイル|*OUSG.Q7AUPD*
++D031|ビタミンガール|*O3BG3V4U5VG*
++D032|ドルフィンクイーン|*OUSHY67XDHD*
++D033|るんるんフラワー|*OUMQQHC119D*
++D034|ピチッと黒Ｔ|*OUMP P7FCPD*
++D035|スイートエプロン|*O3OU2G4JV-G*
++D036|パステルロゴワンピ|*O3OH4ISTI.G*
++D037|ふんわりエンジェル|*OULMS4NAEID*
++D038|シトラスフリルドレス|*OUMQR0CI2BD*
++D039|スイートアクアマリン|*OUSO3O7CVXD*
++D040|ロイヤルターコイズ|*OUSHFWC%QWD*
++D041|サンライトハニー|*OUMQZ7C11JD*
++D042|クールミントタイ|*OUMQ-B7NC6D*
++D043|チャーミングアプリコット|*OUSHYEC11-D*
++D044|フローラルカーネーション|*OUQIQ4N2-HD*
++D045|アメリカンスターガール|*OUQIU6N7SFD*
++D046|ノリノリ85|*OUQJAIN4E1D*
++D047|レトロプリーツ|*OUUFJTS1ESD*
++D048|プリティーピンクデビル|*OUUFJ4SV-ID*
++D049|ひまわりサンドレス|*OUVBHXSQFPD*
++D050|ゴーゴーミニワンピ|*OUVRY5SOWKD*
++D051|スポカジカーゴ|*OUUF-C5JJ1D*
++D052|おすましアーガイル|*OUVRERFC-SD*
++D053|グリッターショート|*OUVNN%FC-FD*
++D054|フェミニンBガール|*OUUGTX50DSD*
++D055|クリアライムガール|*OUVRP1SD40D*
++D056|ひらミニプチセレブ|*OUUFJFSTE-D*
++D057|シャイニーカリビアン|*OUVRY5S4SJD*
++D058|カナリアワンピ|*OUVRSIS99-D*
++D059|ヴィクトリアンロゼッタ|*OUUTMHFPO2D*
++D060|ポップンスイーツ|*OUVRFK50D6D*
++D061|サファイアベルボトム|*OUVRITSORRD*
++D062|キューティーレッド|*OUVRFXSQKSD*
++D063|ビビットワンピ|*OUUTTKFC03D*
++D064|メルヘンドール|*OUUFU3S%-KD*
++D065|スパイシーサファリ|*OUVRF%SORED*
++D066|ストロベリーチアガール|*OUUFUGS1E7D*
++D067|カモフラキャッツ|*OUUFR%SIKBD*
++D068|ガーランドレース|*OUUTWTS4AAD*
++D069|ボーイッシュレイヤード|*OUVNAOS1ESD*
++D070|ちびGトラッド|*OUUGT05JWJD*
++D071|スノーファンタジー|*OUVRS2S%5ED*
++D072|オレンジヒップハング|*OUUF-7S63JD*
++D073|ピンキーロックンロール|*OUVNH0F7SBD*
++D074|ミルキーピンクボレロ|*OUVRROS99WD*
++D075|オフショルアーミー|*OUVNAOSTEUD*
++D076|シンフォニーフリル|*OUUFGWS%5QD*
++D077|バニラセーター|*OUUFGJS1E7D*
++D078|プリンセスアラベスク|*OUUFRKSIS5D*
++D079|ロマンスエンパイア|*OUVBVVSAFOD*
++D080|サンセットビーチ|*OUUFU3S4SJD*
++D081|キューティーセーラー|*OHACEI34EWG*
++D082|ピングレタンクトップ|*OH0PKR356UG*
++D083|ちびフレスコパーカー|*OHAR6L340SG*
++D084|ハピネスQハート|*OH0PRJ34E0G*
++D085|サン×2アイランド|*OHA2L.34E1G*
++D086|リボンコンプレーノ|*OH00UO33SWG*
++D087|モンローストライプ|*OH0P..3562G*
++D088|ラフィーネアメジスト|*OHAC-B33NDG*
++D089|ブリッツダンサー|*OHAE0X340PG*
++D090|キラめきワンショルダー|*OHAR5 340BG*
++D091|クラシックバイオレット|*OH0P8Q33KEG*
++D092|サニースマイル|*OHARHN3563G*
++D093|あおぞラスタガール|*OHAETM3561G*
++D094|ロティオンブルー|*OHARPK33KDG*
++D095|ゴールデンフリージア|*OHAC-B33SJG*
++D096|グラマラスデニム|*OHARHN3409G*
++D097|キャンディテーラード|*OHARPK34EJG*
++D098|しとやかドレス|*OHAP3E33KCG*
++D099|ジューシーパラダイス|*OHNA9PNGH8G*
++D100|アクアクリスタル|*OHNA3-NO9SG*
++D101|おてんばタイユール|*OHNDGINO9TG*
++D102|トワイライトパピヨン|*OHN0EJNO94G*
++D103|ガーネットプリンセス|*OHNL35NGPHG*
++D104|レースアラモード|*OHNQ7ONO9RG*
++D105|ファンシーアリエス|*OHNQCDNGH9G*
++D106|ペッパーホットパンツ|*OHNDGINH3NG*
++D107|リカーモベスト|*OHNDNENHGKG*
++D108|スカーレットリリカ|*OHN.Q9NHBTG*
++D109|クローバーガーデン|*OHNL35NFVBG*
++D110|ジュディソワール|*OHNQVWNGHBG*
++D111|アルディツイスター|*OHNQ7ONHGWG*
++D112|シャカっとイーグルパンツ|*OHN0WQNH3AG*
++D113|パラソレッタワンピ|*OHNQLANHG0G*
++D114|さわやかペイサージュ|*OHNQCDNHB3G*
++D115|ジンジャーハーフ|*OHPFYYQI18G*
++D116|ペッピーギャング|*OHCKWNQID%G*
++D117|ピエニマレッサ|*OHPYD9QWRTG*
++D118|プラージュエスニック|*OHCF05QWRGG*
++D119|トマティーカウチン|*OHCKELQIDXG*
++D120|ふわ×2プリエール|*OHCKELQI1SG*
++D121|すずらんフォークテール|*OHPY-HQWJFG*
++D122|ロージーフレグランス|*OHC-VYQVX9G*
++D123|ポン×2らびセーター|*OHPFVTQI1FG*
++D124|ひなたっこワンピ|*OHPF73QI1OG*
++D125|ミモレスイフト|*OHPFYYQID3G*
++D126|リラアンベリール|*OHP5TZQV5KG*
++D127|ラブリープリマヴェール|*OHPYD9QWJOG*
++D128|トリッピーパイレーツ|*OHPF73QI6NG*
++D129|シエルパレード|*OHP59UQVXOG*
++D130|はんなりこまち|*OHRHE3I-TXG*
++D131|チョッキーミント|*OHRH8YI-O5G*
++D132|つなぎペインター|*OHRJL-I.FXG*
++D133|フォルシュトラッド|*OHRHQFI.AUG*
++D134|ファンシーダッフル|*OH2HGQI.4CG*
++D135|みずいろダウン|*OH2HGQI.AHG*
++D136|マスタードガール|*OHRHQFI.4PG*
++D137|パステルカルテット|*OHRU3TI-TJG*
++D138|プラッシュレディ|*OHR9UKIE8DG*
++D139|うき×2ひめりんご|*OH2K6ZI-TKG*
++D140|ホイップアームニット|*OH2HURI.AVG*
++D141|ボーイッシュアカデミー|*OHR9PJI.F%G*
++D142|オアシスフローリア|*OH2KHUI-OSG*
++D143|ティアードクロシェット|*OH27WXIE3WG*
++D144|ハンサムウエスタン|*OHRJL-I.ARG*
++D145|レーシーマスカット|*OHRJXBI.FJG*
++D146|リボンラッピングドレス|*OH2K6ZI-OEG*
++D147|ガーリッシュトレンチ|*O2S6Q7A0EGG*
++|エレガントドレス|*ONHCU5APFEA *
++|おじょうひんチェック|*OUQV-9AU5JD*
++|ダボかわオーバーオール|*ON2R2VAKUYA*
++|パラダイスガール|*ONHCU5AKU3A*
++F001|あつぞこピンクスニーカー|*OUSGC3RO6KD*
++F002|カラフルハートソックス|*OUMQ9CD%A-D*
++F003|みずいろハイカット|*OUSHSW6P5XD*
++F004|あみあげブーツ|*OUSGKIRDH7D*
++F005|レーシーヒール|*OUSH5663UID*
++F006|なでしこトングサンダル|*OUMQHN6EGUD*
++F007|ジュエリーサンダル|*OUSGCT686OD*
++F008|フラワーくしゅブーツ|*OUMPDF65N5D*
++F009|星つきＪ.Ｌｏ風ブーツ|*OUSH5D6PT2D*
++F010|ボン×２レッグウォーマー|*OUMPDF6EG-D*
++F011|クロスリボン|*OUSG.F6JU1D*
++F012|パステルラブスニーカー|*OUSHGBROUND*
++F013|ピンクリボンヒール|*OUMP ER9H9D*
++F014|ジャンピングエアバッシュ|*OUMQJ2RTHID*
++F015|グリーンティンカーヒール|*OUSHGO6UOXD*
++F016|レインボースニーカー|*OUMQHA60O8D*
++F017|フリ×２ローヒール|*OUMQ9CDKT4D*
++F018|ホワイトあつぞこサンダル|*OUSHII60O9D*
++F019|さわやかレモンスニーカー|*OUMQZ465NDD*
++F020|トリオリボンブーツ|*OUMQUI6EG7D*
++F021|コバルトカフスヒール|*OUSHSW6PNWD*
++F022|クールスターソックス|*OUSO366PT0D*
++F023|アラビアンミュール|*OUUT FG8R1D*
++F024|しま×2ハイヒール|*OUVRI0GJEDD*
++F025|シャイニープラネット|*OUUFQKT7V6D*
++F026|ジッパーパンプス|*OUVNADTFQND*
++F027|オリーブローファー|*OUUG4RTKDPD*
++F028|パッションピンクブーツ|*OUVB.GGR94D*
++F029|リボンあみあげヒール|*OUVBMNTS3AD*
++F030|スマートパンジー|*OUUFN7G8WID*
++F031|ミルキーアーガイル|*OUUFJVT28QD*
++F032|ディープミントブーツ|*OUUFHOTXWXD*
++F033|クイーンローズ|*OUUTF8TC8HD*
++F034|ヒーロースニーカーブーツ|*OUVRQ9TKDFD*
++F035|エレカジローファー|*OUVRYIG39ND*
++F036|ビビッドコルクソール|*OUVR5ET72-D*
++F037|ベルクロラディッシュ|*OH0PR-9JDQG*
++F038|スカッシュヒールスニーカー|*OHAR6K9JDDG*
++F039|スキップリボンパンプス|*OHARYN9JQ%G*
++F040|フレッシュマンゴスチン|*OH0NJI9IWTG*
++F041|エーデルヴィオレッタ|*OHACWI9IRPG*
++F042|スターダストハイヒール|*OH0P8J9JD6G*
++F043|ラティオウエスタン|*OH0CC.9JD9G*
++F044|でこリボンヒール|*OH0N4E9IWFG*
++F045|とんがりオレンジピール|*OHARHL9JQXG*
++F046|リゾートクロスアップ|*OHA2XQ9IWGG*
++F047|ピーチデコレヒール|*OHNLSUG.ONG*
++F048|スイートマカロン|*OHN.QHG.TEG*
++F049|ピスタッチブーツ|*OHN0E-G NWG*
++F050|カモミールサンダル|*OHNQ29G.TSG*
++F051|カルカーニョメッシュ|*OHNANAG.T5G*
++F052|オレンジメッシュスニーカー|*OHNDPAG N1G*
++F053|にじいろヒール|*OHNQLOG NVG*
++F054|リトルハートヒール|*OH03HWG.TDG*
++F055|パーリッシュヒール|*OH0D.HG.OAG*
++F056|ひだまりソックス|*OHNATEG AAG*
++F057|メディオアーミーブーツ|*OHPLXWUTVHG*
++F058|ラセットリーフブーツ|*OHPYWCUTQQG*
++F059|サウスアイランド|*OHPYDHUT7KG*
++F060|リンクルフローレット|*OHPF7TUTVJG*
++F061|チッパーラバーソール|*OHCKEKUTVIG*
++F062|スーオパッショーネ|*OHCF0GUT7%G*
++F063|ハートブランシェ|*OHC-2TUN1EG*
++F064|トゥインクルウォーマー|*OHPY-VUTQ6G*
++F065|ハートジップアップ|*OHCKQ UTVFG*
++F066|ブラウンカウスニーカー|*OHCFSVUTV2G*
++F067|ハッピーボーダーソックス|*OH2HUQYUSGG*
++F068|クレアオープンヒール|*OHRJ.BYUSCG*
++F069|シルキースノー|*OHRU3MYS%2G*
++F070|フルールオランジェ|*OHR9U.YS47G*
++F071|マリンプロムナード|*OH2KV4YS%1G*
++F072|ブラックピッカンシューズ|*OH2HGJYUS4G*
++F073|ルミナスタッズブーツ|*OH27A.YUS7G*
++F074|スイートロリポップ|*OHRUSXYUNOG*
++F075|ビューティフルセレブ|*OH27W YS4CG*
++F076|シャルムブーツウォーマー|*OHRJXPYUS3G*
 diff --git a/app/src/main/res/values-b+it/strings.xml b/app/src/main/res/values-b+it/strings.xml
 index 095de0e..b67975f 100644
 --- a/app/src/main/res/values-b+it/strings.xml
@@ -462,7 +860,7 @@ index cfcfb8f..dae048a 100644
      
      <string-array name="console_type_options">
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 1cff217..9f9694f 100644
+index 1cff217..71ae6a1 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
 @@ -151,6 +151,9 @@
@@ -470,8 +868,8 @@ index 1cff217..9f9694f 100644
      <string name="pause">Pause</string>
      <string name="achievements">Achievements</string>
 +    <string name="swipe_card">Swipe card</string>
-+    <string name="swipe_card_confirm">Swipe</string>
-+    <string name="card_code_hint">Card code (up to 16 characters)</string>
++    <string name="swipe_card_search_hint">Search cards or type a code</string>
++    <string name="swipe_card_use_typed_code">Swipe typed code: %1$s</string>
      <string name="reset">Reset</string>
      <string name="exit">Exit</string>
  
