@@ -268,7 +268,7 @@ index 1b54fb9..136663d 100644
          override fun createFromParcel(parcel: Parcel): RomGbaSlotConfigParcelable {
              return RomGbaSlotConfigParcelable(parcel)
 diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
-index d5b8e4b..7744eec 100644
+index d5b8e4b..62c3331 100644
 --- a/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
 +++ b/app/src/main/java/me/magnum/melonds/ui/emulator/EmulatorActivity.kt
 @@ -15,6 +15,17 @@ import android.view.View
@@ -297,15 +297,16 @@ index d5b8e4b..7744eec 100644
                          EmulatorUiEvent.ShowPendingSubmissionsDialog -> {
                              activeOverlays.addActiveOverlay(EmulatorOverlay.PENDING_SUBMISSION_CONFIRM_EXIT)
                              showPendingSubmissionsDialog.value = true
-@@ -947,6 +959,127 @@ class EmulatorActivity : AppCompatActivity() {
+@@ -947,6 +959,180 @@ class EmulatorActivity : AppCompatActivity() {
              .show()
      }
  
 +    private fun showSwipeCardDialog() {
-+        val cards = SegaCards.load(this)
++        val cardsByGame = SegaCards.load(this)
 +        val language = SegaCards.currentLanguage(this)
 +        val density = resources.displayMetrics.density
 +        val padding = (16 * density).toInt()
++        val preferences = getSharedPreferences("sega_card_picker", MODE_PRIVATE)
 +
 +        val input = EditText(this).apply {
 +            setSingleLine()
@@ -313,25 +314,34 @@ index d5b8e4b..7744eec 100644
 +            filters = arrayOf(InputFilter.LengthFilter(16))
 +        }
 +
-+        // Category filter. A null category means "all"
-+        var selectedCategory: SegaCardCategory? = null
-+        val categoryOptions = listOf(
-+            null to R.string.swipe_card_filter_all,
-+            SegaCardCategory.HAIR to R.string.swipe_card_filter_hair,
-+            SegaCardCategory.OUTFIT to R.string.swipe_card_filter_outfit,
-+            SegaCardCategory.SHOES to R.string.swipe_card_filter_shoes,
-+            SegaCardCategory.SPECIAL to R.string.swipe_card_filter_special,
++        // Game selector
++        val gameOptions = listOf(
++            SegaCardGame.LOVE_AND_BERRY to R.string.swipe_card_game_love_and_berry,
++            SegaCardGame.MUSHIKING to R.string.swipe_card_game_mushiking,
 +        )
-+        val categoryGroup = RadioGroup(this).apply {
++        var selectedGame = preferences.getString("game", null)?.let { name -> SegaCardGame.entries.firstOrNull { it.name == name } } ?: SegaCardGame.LOVE_AND_BERRY
++        val gameGroup = RadioGroup(this).apply {
 +            orientation = LinearLayout.HORIZONTAL
 +        }
-+        val categoryIds = categoryOptions.map { (_, textRes) ->
++        val gameIds = gameOptions.map { (_, textRes) ->
 +            val button = RadioButton(this).apply {
 +                id = View.generateViewId()
 +                setText(textRes)
 +            }
-+            categoryGroup.addView(button)
++            gameGroup.addView(button)
 +            button.id
++        }
++        val gameScroll = HorizontalScrollView(this).apply {
++            isHorizontalScrollBarEnabled = false
++            addView(gameGroup)
++        }
++
++        // Category filter. A null category means "all". The available categories depend on the selected game
++        var selectedCategory: SegaCardCategory? = null
++        var categoryOptions: List<Pair<SegaCardCategory?, Int>> = emptyList()
++        var categoryIds: List<Int> = emptyList()
++        val categoryGroup = RadioGroup(this).apply {
++            orientation = LinearLayout.HORIZONTAL
 +        }
 +        val categoryScroll = HorizontalScrollView(this).apply {
 +            isHorizontalScrollBarEnabled = false
@@ -343,6 +353,7 @@ index d5b8e4b..7744eec 100644
 +            orientation = LinearLayout.VERTICAL
 +            setPadding(padding, padding / 2, padding, 0)
 +            addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++            addView(gameScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 +            addView(categoryScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 +            addView(listView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.5).toInt()))
 +        }
@@ -372,7 +383,7 @@ index d5b8e4b..7744eec 100644
 +            if (query.isNotBlank()) {
 +                entries.add(Triple(getString(R.string.swipe_card_use_typed_code, query), "", query))
 +            }
-+            cards.filter { card ->
++            cardsByGame[selectedGame].orEmpty().filter { card ->
 +                (selectedCategory == null || card.category == selectedCategory) && (query.isBlank() || card.matches(query))
 +            }.forEach { card ->
 +                val (title, subtitle) = card.titles(language)
@@ -381,12 +392,54 @@ index d5b8e4b..7744eec 100644
 +            adapter.notifyDataSetChanged()
 +        }
 +
-+        categoryGroup.setOnCheckedChangeListener { _, checkedId ->
-+            val index = categoryIds.indexOf(checkedId)
-+            selectedCategory = categoryOptions.getOrNull(index)?.first
-+            refreshList()
++        fun rebuildCategories() {
++            categoryOptions = when (selectedGame) {
++                SegaCardGame.LOVE_AND_BERRY -> listOf(
++                    null to R.string.swipe_card_filter_all,
++                    SegaCardCategory.HAIR to R.string.swipe_card_filter_hair,
++                    SegaCardCategory.OUTFIT to R.string.swipe_card_filter_outfit,
++                    SegaCardCategory.SHOES to R.string.swipe_card_filter_shoes,
++                    SegaCardCategory.SPECIAL to R.string.swipe_card_filter_special,
++                )
++                SegaCardGame.MUSHIKING -> listOf(
++                    null to R.string.swipe_card_filter_all,
++                    SegaCardCategory.STAG to R.string.swipe_card_filter_stag,
++                    SegaCardCategory.RHINO to R.string.swipe_card_filter_rhino,
++                    SegaCardCategory.TECHNIQUE to R.string.swipe_card_filter_moves,
++                    SegaCardCategory.SPECIAL to R.string.swipe_card_filter_special,
++                )
++            }
++            selectedCategory = null
++            categoryGroup.setOnCheckedChangeListener(null)
++            categoryGroup.removeAllViews()
++            categoryIds = categoryOptions.map { (_, textRes) ->
++                val button = RadioButton(this).apply {
++                    id = View.generateViewId()
++                    setText(textRes)
++                }
++                categoryGroup.addView(button)
++                button.id
++            }
++            categoryGroup.setOnCheckedChangeListener { _, checkedId ->
++                val index = categoryIds.indexOf(checkedId)
++                if (index >= 0) {
++                    selectedCategory = categoryOptions[index].first
++                    refreshList()
++                }
++            }
++            categoryGroup.check(categoryIds.first())
 +        }
-+        categoryGroup.check(categoryIds.first())
++
++        gameGroup.setOnCheckedChangeListener { _, checkedId ->
++            val index = gameIds.indexOf(checkedId)
++            if (index >= 0) {
++                selectedGame = gameOptions[index].first
++                preferences.edit().putString("game", selectedGame.name).apply()
++                rebuildCategories()
++                refreshList()
++            }
++        }
++        gameGroup.check(gameIds[gameOptions.indexOfFirst { it.first == selectedGame }])
 +
 +        input.addTextChangedListener(object : TextWatcher {
 +            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -466,20 +519,28 @@ index 960d29f..6af15fc 100644
      }
 diff --git a/app/src/main/java/me/magnum/melonds/ui/emulator/SegaCards.kt b/app/src/main/java/me/magnum/melonds/ui/emulator/SegaCards.kt
 new file mode 100644
-index 0000000..ff758bc
+index 0000000..9dd8423
 --- /dev/null
 +++ b/app/src/main/java/me/magnum/melonds/ui/emulator/SegaCards.kt
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,95 @@
 +package me.magnum.melonds.ui.emulator
 +
 +import android.content.Context
 +import me.magnum.melonds.R
 +import java.util.Locale
 +
++enum class SegaCardGame(val rawResId: Int) {
++    LOVE_AND_BERRY(R.raw.sega_cards_love_and_berry),
++    MUSHIKING(R.raw.sega_cards_mushiking),
++}
++
 +enum class SegaCardCategory(val code: String) {
 +    HAIR("H"),
 +    OUTFIT("D"),
 +    SHOES("F"),
++    STAG("K"),
++    RHINO("B"),
++    TECHNIQUE("W"),
 +    SPECIAL("S");
 +
 +    companion object {
@@ -528,28 +589,29 @@ index 0000000..ff758bc
 +
 +object SegaCards {
 +
-+    private var cachedCards: List<SegaCard>? = null
++    private var cachedCards: Map<SegaCardGame, List<SegaCard>>? = null
 +
 +    fun currentLanguage(context: Context): String {
 +        return context.resources.configuration.locales[0]?.language ?: Locale.getDefault().language
 +    }
 +
-+    fun load(context: Context): List<SegaCard> {
++    fun load(context: Context): Map<SegaCardGame, List<SegaCard>> {
 +        cachedCards?.let { return it }
 +
-+        val cards = mutableListOf<SegaCard>()
-+        listOf(R.raw.sega_cards_love_and_berry).forEach { resId ->
-+            context.resources.openRawResource(resId).bufferedReader(Charsets.UTF_8).useLines { lines ->
++        val cards = SegaCardGame.entries.associateWith { game ->
++            val gameCards = mutableListOf<SegaCard>()
++            context.resources.openRawResource(game.rawResId).bufferedReader(Charsets.UTF_8).useLines { lines ->
 +                lines.forEach { line ->
 +                    if (line.isBlank() || line.startsWith("#")) {
 +                        return@forEach
 +                    }
 +                    val parts = line.split('|', limit = 6)
 +                    if (parts.size == 6) {
-+                        cards.add(SegaCard(parts[0], SegaCardCategory.fromCode(parts[1]), parts[2], parts[3], parts[4], parts[5]))
++                        gameCards.add(SegaCard(parts[0], SegaCardCategory.fromCode(parts[1]), parts[2], parts[3], parts[4], parts[5]))
 +                    }
 +                }
 +            }
++            gameCards.toList()
 +        }
 +
 +        cachedCards = cards
@@ -929,6 +991,688 @@ index 0000000..12a26df
 +F074|F|スイートロリポップ|Sweet Lollipop|甜蜜棒棒糖|*OHRUSXYUNOG*
 +F075|F|ビューティフルセレブ|Beautiful Celeb|美麗名媛|*OH27W YS4CG*
 +F076|F|シャルムブーツウォーマー|Charme Boots Warmer|魅力靴型暖腿套|*OHRJXPYUS3G*
+diff --git a/app/src/main/res/raw/sega_cards_mushiking.txt b/app/src/main/res/raw/sega_cards_mushiking.txt
+new file mode 100644
+index 0000000..9600408
+--- /dev/null
++++ b/app/src/main/res/raw/sega_cards_mushiking.txt
+@@ -0,0 +1,676 @@
++# Kouchuu Ouja Mushiking (DS) card barcodes for the Sega Card Reader HCV-1000
++# label|category(K=stag beetle,B=rhinoceros beetle,W=move cards,S=special)|japanese|english|traditional chinese|barcode
++# Source: nao-yoshi.seesaa.net (arcade CODE39 data: Mushi 1, Mushi 2, Mushi 3 and Waza pages), not verified on the DS games.
++# English/Chinese names are unofficial translations. Barcode is sent as *DATA* (asterisks included), same as the Love and Berry list.
++001 · 03秋~|K|ギラファノコギリクワガタ|Giraffe Saw Stag Beetle|長頸鹿鋸鍬形蟲|*QNNAKT0BXLN7J*
++001 · 03秋~|K|ギラファノコギリクワガタ(05S+)|Giraffe Saw Stag Beetle (05S+)|長頸鹿鋸鍬形蟲（05S+）|*B8TKY1WCRZAA2*
++002 · 03秋~|B|ヘルクレス|Hercules Beetle|長戟大兜蟲|*961LDTLBHS4UT*
++003 · 03秋~|K|グランディスオオクワガタ|Grandis Giant Stag Beetle|格蘭迪斯大鍬形蟲|*9NAJQTKRHS87J*
++003-A · 03秋~|K|ACグランディスオオクワガタ|(AC) Grandis Giant Stag Beetle|（AC）格蘭迪斯大鍬形蟲|*LOX29CIE3THFB*
++004 · 03秋~|B|コーカサスオオカブト|Caucasus Rhinoceros Beetle|高加索大兜蟲|*9P1LDTLRXG4MM*
++005 · 03秋~|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*EKAJQT8FXGDMU*
++005-A · 03秋~|B|ACエレファスゾウカブト|(AC) Elephas Elephant Beetle|（AC）象大兜蟲|*LIAOQUU4XS4Y6*
++006 · 03秋~|K|オオクワガタ|Japanese Giant Stag Beetle|日本大鍬形蟲|*QKIHFT81XGGM5*
++006-A · 03秋~|K|ACオオクワガタ|(AC) Japanese Giant Stag Beetle|（AC）日本大鍬形蟲|*LNAVM1K34E3F3*
++007 · 03秋~|B|ゴホンヅノカブト|Five-horned Rhinoceros Beetle|五角大兜蟲|*84IHFTZNXI8OJ*
++007-A · 03秋~|B|ACゴホンヅノカブト|(AC) Five-horned Rhinoceros Beetle|（AC）五角大兜蟲|*LKG5BUDKEHKFB*
++008 · 03秋~|K|メンガタクワガタ|Mask Stag Beetle|面具鍬形蟲|*9X1N3TZHXS64D*
++008-A · 03秋~|K|ACメンガタクワガタ|(AC) Mask Stag Beetle|（AC）面具鍬形蟲|*LTGG1QJX8GRHZ*
++009 · 03秋~|K|コクワガタ|Small Japanese Stag Beetle|小鍬形蟲|*9CDMNAWHXIGVE*
++009-A · 03秋~|K|ACコクワガタ|(AC) Small Japanese Stag Beetle|（AC）小鍬形蟲|*LRQTLZ96G1PYD*
++010 · 03秋~|K|セアカフタマタクワガタ|Red-back Forked Stag Beetle|赤背叉角鍬形蟲|*Q9SKGT4FX329C*
++011 · 03秋~|K|ミヤマクワガタ|Mountain Stag Beetle|深山鍬形蟲|*QHD5QT41XI6GD*
++011-A · 03秋~|K|ACミヤマクワガタ|(AC) Mountain Stag Beetle|（AC）深山鍬形蟲|*LXLYS0I59E3XT*
++012 · 03秋~|K|ヒラタクワガタ|Flat Stag Beetle|扁鍬形蟲|*9IMD1TVNXSVZT*
++012-A · 03秋~|K|ACヒラタクワガタ|(AC) Flat Stag Beetle|（AC）扁鍬形蟲|*LOHD1BC1LRTQV*
++012-C · 03秋~|K|ヒラタ（SPアタック）|Flat Stag Beetle (SP Attack)|扁鍬形蟲（SP攻擊）|*QXD5QTVNFLVZT*
++013 · 03秋~|K|ノコギリクワガタ|Saw-toothed Stag Beetle|鋸鍬形蟲|*9AMD1AKNXSZVR*
++013-A · 03秋~|K|ACノコギリクワガタ|(AC) Saw-toothed Stag Beetle|（AC）鋸鍬形蟲|*L3OK42CAS7L6R*
++014 · 03秋~|K|エラフスホソアカクワガタ|Elaphus Slender Red Stag Beetle|鹿角細赤鍬形蟲|*9GTL3TVHXS6OH*
++014-A · 03秋~|K|ACエラフスホソアカクワガタ|(AC) Elaphus Slender Red Stag Beetle|（AC）鹿角細赤鍬形蟲|*L7NLKCYSKJX91*
++015 · 03秋~|B|カブトムシ|Japanese Rhinoceros Beetle|獨角仙|*9HMGRT2NXS7QE*
++015-A · 03秋~|B|ACカブトムシ|(AC) Japanese Rhinoceros Beetle|（AC）獨角仙|*LPRVCU1VHREGN*
++016 · 03秋~|B|タイゴホンヅノカブト|Taigo Five-horned Rhinoceros Beetle|泰戈五角大兜蟲|*9GLHTA0NXI84F*
++016-A · 03秋~|B|ACタイゴホンヅノカブト|(AC) Taigo Five-horned Rhinoceros Beetle|（AC）泰戈五角大兜蟲|*L1NRUGFF04TW6*
++017 · 03秋~|B|グラントシロカブト|Grant's White Rhinoceros Beetle|格蘭特白兜蟲|*QKTNCT2HXS67C*
++017-A · 03秋~|B|ACグラントシロカブト|(AC) Grant's White Rhinoceros Beetle|（AC）格蘭特白兜蟲|*LS6NZKM6PUX1U*
++018 · 03秋~|B|ノコギリタテヅノカブト|Saw Vertical-horned Rhinoceros Beetle|鋸直角大兜蟲|*QILHTA0HFL65R*
++018-A · 03秋~|B|ACノコギリタテヅノカブト|(AC) Saw Vertical-horned Rhinoceros Beetle|（AC）鋸直角大兜蟲|*LEIPJ8MH1GEXI*
++019 · 03秋~|B|アクティオンゾウカブト|Actaeon Elephant Beetle|亞克泰翁象大兜蟲|*Q0KLCTKBHSM5X*
++019 · 03秋~|B|アクティオンゾウカブト(05F+)|Actaeon Elephant Beetle (05F+)|亞克泰翁象大兜蟲（05F+）|*BYD24JRCNGA9G*
++020 · 03秋~|K|パラワンオオヒラタクワガタ|Palawan Giant Flat Stag Beetle|巴拉望大扁鍬形蟲|*EP1CCT0RXGJC7*
++021 · 03秋~|B|メンガタカブト|Mask Rhinoceros Beetle|面具兜蟲|*8W1N3AWNX3C4D*
++021-A · 03秋~|B|ACメンガタカブト|(AC) Mask Rhinoceros Beetle|（AC）面具兜蟲|*LIX5WZX19MS5W*
++022 · 03秋~|K|スペキオシスシカクワガタ|Speciosus Deer Stag Beetle|美麗鹿角鍬形蟲|*9KEJNAKHXI6VC*
++022-A · 03秋~|K|ACスペキオシスシカクワガタ|(AC) Speciosus Deer Stag Beetle|（AC）美麗鹿角鍬形蟲|*LDSVE14P2HEPE*
++023 · 03秋~|B|ネプチューンオオカブト|Neptune Rhinoceros Beetle|海王星大兜蟲|*EYDJ4TPFXG7JR*
++024 · 03秋~|B|アトラスオオカブト|Atlas Beetle|阿特拉斯大兜蟲|*QNDJ4TP1XIJ5X*
++024-A · 03秋~|B|ACアトラスオオカブト|(AC) Atlas Beetle|（AC）阿特拉斯大兜蟲|*LSGUQGALWVQ51*
++025 · 03秋~|B|ヒルトゥスヘラヅノカブト|Hirtus Spatula-horned Beetle|希爾圖斯匙角兜蟲|*94LHTA4NXIP5T*
++025-A · 03秋~|B|ACヒルトゥスヘラヅノカブト|(AC) Hirtus Spatula-horned Beetle|（AC）希爾圖斯匙角兜蟲|*LCS5W8KY313RZ*
++026 · 03秋~|B|サビイロカブト|Rusty Rhinoceros Beetle|鏽色兜蟲|*9IEMQA4HXI6ZC*
++026-A · 03秋~|B|ACサビイロカブト|(AC) Rusty Rhinoceros Beetle|（AC）鏽色兜蟲|*L4CG9XJ9PW090*
++027 · 03秋~|K|ラコダールツヤクワガタ|Lacordaire's Glossy Stag Beetle|拉科達爾亮鍬形蟲|*Q0D5QA8FXG65S*
++027-A · 03秋~|K|ACラコダールツヤクワガタ|(AC) Lacordaire's Glossy Stag Beetle|（AC）拉科達爾亮鍬形蟲|*LASFOCF34AHYK*
++028 · 03秋~|K|コガシラクワガタ|Small-head Stag Beetle|小頭鍬形蟲|*9CMD1A81X394E*
++028-A · 03秋~|K|ACコガシラクワガタ|(AC) Small-head Stag Beetle|（AC）小頭鍬形蟲|*LYSHMD8UBPH90*
++029 · 03秋~|K|タランドゥスツヤクワガタ|Tarandus Glossy Stag Beetle|塔蘭杜斯亮鍬形蟲|*E901KALBXL6MF*
++030 · 03秋~|K|オウゴンオニクワガタ|Golden Ogre Stag Beetle|金鬼鍬形蟲|*QW3TGALRXL0MJ*
++031 · 03秋~|K|ブルマイスターツヤクワガタ|Burmeister's Glossy Stag Beetle|布爾邁斯特亮鍬形蟲|*5X3JVS72IW1GM*
++032 · 03秋~|B|モーレンカンプオオカブト|Moellenkamp's Rhinoceros Beetle|莫倫坎普大兜蟲|*R2FSMBE7D4IVH*
++033 · 03秋~|B|ヒメカブト|Small Rhinoceros Beetle|姬兜蟲|*3TPR8GUIA06TO*
++033-A · 03秋~|B|ACヒメカブト|(AC) Small Rhinoceros Beetle|（AC）姬兜蟲|*LQKBK17BNWPOE*
++034 · 03秋~|K|マンディブラリスフタマタクワガタ|Mandibularis Forked Stag Beetle|曼蒂布拉里斯叉角鍬形蟲|*Y77J8M2LPR16Y*
++035 · 03秋~|B|ケンタウルスオオカブト|Centaurus Rhinoceros Beetle|半人馬大兜蟲|*NC37PH5NODUHP*
++035-A · 03秋~|B|ACケンタウルスオオカブト|(AC) Centaurus Rhinoceros Beetle|（AC）半人馬大兜蟲|*LB6J0AB93BLZP*
++036 · 03秋~|K|マキシムスマルバネクワガタ|Maximus Round-winged Stag Beetle|最大圓翅鍬形蟲|*H1I6HJG5JEIVX*
++036-A · 03秋~|K|ACマキシムスマルバネクワガタ|(AC) Maximus Round-winged Stag Beetle|（AC）最大圓翅鍬形蟲|*LW3CIPZ7GG4FP*
++037 · 03秋~|B|サタンオオカブト|Satan Rhinoceros Beetle|撒旦大兜蟲|*BIRWNVG02T87L*
++037-A · 03秋~|B|ACサタンオオカブト|(AC) Satan Rhinoceros Beetle|（AC）撒旦大兜蟲|*LB8IW2N728FJV*
++038 · 03秋~|K|アルキデスオオヒラタクワガタ|Alcides Giant Flat Stag Beetle|阿爾奇德斯大扁鍬形蟲|*B7S2AY0DSI7BR*
++039 · 03秋~|K|インペリアリスツヤクワガタ|Imperialis Glossy Stag Beetle|帝王亮鍬形蟲|*B82F90GXSMELP*
++039-A · 03秋~|K|ACインペリアリスツヤクワガタ|(AC) Imperialis Glossy Stag Beetle|（AC）帝王亮鍬形蟲|*LVNIKZVBSWWEN*
++040 · 03秋~|B|ヘルクレスリッキーブルー|Hercules Ricky Blue|長戟大兜蟲 里奇藍|*BXNN4ESQY3GV7*
++041 · 03秋~|B|アヌビスゾウカブト|Anubis Elephant Beetle|阿努比斯象大兜蟲|*BEIZAPIMS3WY0*
++041-A · 03秋~|B|ACアヌビスゾウカブト|(AC) Anubis Elephant Beetle|（AC）阿努比斯象大兜蟲|*LEOKN9WQJAYY3*
++042 · 03秋~|K|ファブリースノコギリクワガタ|Fabrice Saw Stag Beetle|法布里斯鋸鍬形蟲|*BNX70SUEGCJQZ*
++042-A · 03秋~|K|ACファブリースノコギリクワガタ|(AC) Fabrice Saw Stag Beetle|（AC）法布里斯鋸鍬形蟲|*L87WLZZ0AFM9Q*
++043 · 03秋~|K|ディディエールシカクワガタ|Didier's Deer Stag Beetle|迪迪埃鹿角鍬形蟲|*BDXA3MSTB6YDL*
++044 · 03秋~|K|ハスタートノコギリクワガタ|Hastert Saw Stag Beetle|哈斯塔特鋸鍬形蟲|*BCF23FUXPVN5H*
++044-A · 03秋~|K|ACハスタートノコギリクワガタ|(AC) Hastert Saw Stag Beetle|（AC）哈斯塔特鋸鍬形蟲|*LJC8M9EYY9YX9*
++045 · 03秋~|B|ケブカヒメカブト|Hairy Small Rhinoceros Beetle|長毛姬兜蟲|*B2QY3HFD1Y2ET*
++045-A · 03秋~|B|ACケブカヒメカブト|(AC) Hairy Small Rhinoceros Beetle|（AC）長毛姬兜蟲|*L2N9VDDB6IX5Y*
++046 · 03秋~|K|フェイスタメルシワバネクワガタ|Feisthamel's Wrinkle-winged Stag Beetle|費斯塔梅爾皺翅鍬形蟲|*BP91X4Q9YE6XJ*
++046-A · 03秋~|K|ACフェイスタメルシワバネクワガタ|(AC) Feisthamel's Wrinkle-winged Stag Beetle|（AC）費斯塔梅爾皺翅鍬形蟲|*LKPCY3DRH0LQD*
++047 · 03秋~|B|サンボンヅノカブト|Three-horned Rhinoceros Beetle|三角大兜蟲|*BN6SESTJB2BQE*
++047-A · 03秋~|B|ACサンボンヅノカブト|(AC) Three-horned Rhinoceros Beetle|（AC）三角大兜蟲|*LPIJ46C9M1TBO*
++048 · 03秋~|K|ムナコブクワガタ|Chest-knob Stag Beetle|胸瘤鍬形蟲|*B6Q7I3JLQDT8H*
++048-A · 03秋~|K|ACムナコブクワガタ|(AC) Chest-knob Stag Beetle|（AC）胸瘤鍬形蟲|*LSXAIBITQIWJA*
++000 · 03秋~|S|ムシキング|Mushiking|蟲王|*BPHLG11BTEBY3*
++020 · 03秋~|K|SAパラワンオオヒラタクワガタ|Palawan Giant Flat Stag Beetle (SA)|巴拉望大扁鍬形蟲（SA）|*BX0P17967VQ4P*
++034-A · 03秋~|K|ACマンディブラリスフタマタクワガタ|(AC) Mandibularis Forked Stag Beetle|（AC）曼蒂布拉里斯叉角鍬形蟲|*LKNONUTYMX04G*
++049 · 03秋~|B|ヒルスシロカブト|Hirsus White Rhinoceros Beetle|希魯斯白兜蟲|*BA3O91GK71I1V*
++050 · 03秋~|B|カンターゴカクサイカブト|Kantago Pentagon Rhinoceros Beetle|坎塔戈五角犀兜蟲|*B5BVJVUAL2SR7*
++050-A · 03秋~|B|ACカンターゴカクサイカブト|(AC) Kantago Pentagon Rhinoceros Beetle|（AC）坎塔戈五角犀兜蟲|*LY9VHMOSR13NE*
++051 · 03秋~|K|ミクラミヤマクワガタ|Mikura Mountain Stag Beetle|御藏島深山鍬形蟲|*B8EFIRZ4HUGCT*
++051-A · 03秋~|K|ACミクラミヤマクワガタ|(AC) Mikura Mountain Stag Beetle|（AC）御藏島深山鍬形蟲|*LM3RHLQBSM3KA*
++052 · 03秋~|B|ヒメゴホンヅノカブト|Small Five-horned Rhinoceros Beetle|小五角大兜蟲|*BES46XDDLR3Z5*
++052-A · 03秋~|B|ACヒメゴホンヅノカブト|(AC) Small Five-horned Rhinoceros Beetle|（AC）小五角大兜蟲|*L0N0Y3BRGQYCW*
++053 · 03秋~|K|キプルツヤクワガタ|Kipuru Glossy Stag Beetle|奇普魯亮鍬形蟲|*BIG5AYSOCY5JA*
++053-A · 03秋~|K|ACキプルツヤクワガタ|(AC) Kipuru Glossy Stag Beetle|（AC）奇普魯亮鍬形蟲|*LP9NP9APWE5RH*
++054 · 03秋~|K|プラティオドンネブトクワガタ|Platyodon Stout Stag Beetle|扁齒粗壯鍬形蟲|*BG735FLSHGHZY*
++054-A · 03秋~|K|ACプラティオドンネブトクワガタ|(AC) Platyodon Stout Stag Beetle|（AC）扁齒粗壯鍬形蟲|*LBJV8Y7IT70ZN*
++03秋~|B|カブトムシ（カブト丸)|Japanese Rhinoceros Beetle (Kabutomaru)|獨角仙（兜丸）|*KM4YED3CQW7JZ*
++03秋~|B|カブトムシ（キング)|Japanese Rhinoceros Beetle (King)|獨角仙（王者）|*Z9NB32VLEM0UJ*
++03秋~|S|ジョー|Joe|喬|*7S1FCEXLDR8X8*
++03秋~|S|ヤイバ|Yaiba|刃|*PF1E8OEUKCTGU*
++03秋~|B|ネブ博士専用グラントシロカブト|Dr. Nebu's Grant's White Rhinoceros Beetle|奈布博士專用格蘭特白兜蟲|*7KLTX13I9ZYAB*
++004 · 03秋~|B|コーカサスオオカブトSA|Caucasus Rhinoceros Beetle (SA)|高加索大兜蟲（SA）|*BXP7V4KYUCSAY*
++040-A · 03秋~|B|ACヘルクレスリッキーブルー|(AC) Hercules Ricky Blue|（AC）長戟大兜蟲 里奇藍|*LDJ2BW74OL384*
++055 · 03秋~|B|ギアスゾウカブト|Gyas Elephant Beetle|蓋亞斯象大兜蟲|*BV9855L1B54FZ*
++056 · 03秋~|K|ウォレスノコギリクワガタ|Wallace's Saw Stag Beetle|華萊士鋸鍬形蟲|*BZT6ML58NQ2K0*
++056-A · 03秋~|K|ACウォレスノコギリクワガタ|(AC) Wallace's Saw Stag Beetle|（AC）華萊士鋸鍬形蟲|*L7ZX3G6QUZ21B*
++057 · 03秋~|B|バックレイコフキカブト|Buckley's Powder Beetle|巴克利粉兜蟲|*B62V3SV8XDW6M*
++057-A · 03秋~|B|ACバックレイコフキカブト|(AC) Buckley's Powder Beetle|（AC）巴克利粉兜蟲|*LUGSIIOV11E3Y*
++048-CORO · 03秋~|K|チャン･G（ムナコブクワガタ）|Chan G (Chest-knob Stag Beetle)|昌G（胸瘤鍬形蟲）|*BNEN2AWXFH4RQ*
++009-54 · 03秋~|K|ジャンボ（コクワガタ）|Jumbo (Small Japanese Stag Beetle)|巨無霸（小鍬形蟲）|*BQ3KVBC7780W5*
++002 · 03秋~|B|ヘルクレスオオカブト|Hercules Beetle|長戟大兜蟲|*BM2NCAL8Z76CI*
++058 · 03秋~|B|ギガスサイカブト|Gigas Rhinoceros Beetle|巨型犀兜蟲|*BGEFB1Y9SL36U*
++058-A · 03秋~|B|ACギガスサイカブト|(AC) Gigas Rhinoceros Beetle|（AC）巨型犀兜蟲|*LN2BJL1MCP2GX*
++059 · 03秋~|B|ヒシガタタテヅノカブト|Diamond Vertical-horned Rhinoceros Beetle|菱形直角大兜蟲|*BH6BZXOK620M5*
++059-A · 03秋~|B|ACヒシガタタテヅノカブト|(AC) Diamond Vertical-horned Rhinoceros Beetle|（AC）菱形直角大兜蟲|*LZN9LR3IWRSWA*
++060 · 03秋~|K|パプアキンイロクワガタ|Papua Golden Stag Beetle|巴布亞金鍬形蟲|*B1KB4NR1VGWMY*
++060-A · 03秋~|K|ACパプアキンイロクワガタ|(AC) Papua Golden Stag Beetle|（AC）巴布亞金鍬形蟲|*LMB3T77IEAH82*
++019-A · 03秋~|B|ACアクティオンゾウカブト|(AC) Actaeon Elephant Beetle|（AC）亞克泰翁象大兜蟲|*L5CXXOLNPOAVC*
++038-A · 03秋~|K|ACアルキデスオオヒラタクワガタ|(AC) Alcides Giant Flat Stag Beetle|（AC）阿爾奇德斯大扁鍬形蟲|*LA3E3B737IKK9*
++061 · 03秋~|B|マルスゾウカブト|Mars Elephant Beetle|火星象大兜蟲|*B8KU7VEQ7LBKT*
++062 · 03秋~|K|アルケスツヤクワガタ|Alces Glossy Stag Beetle|駝鹿亮鍬形蟲|*BGG5XB8ZJFZ2Y*
++063 · 03秋~|K|ティティウスヒラタクワガタ|Titius Flat Stag Beetle|提提烏斯扁鍬形蟲|*BEB1KRPSVDPUA*
++063-A · 03秋~|K|ACティティウスヒラタクワガタ|(AC) Titius Flat Stag Beetle|（AC）提提烏斯扁鍬形蟲|*LQGKQX4B6HLS1*
++064 · 03秋~|K|スティーブンスツヤクワガタ|Stevens' Glossy Stag Beetle|史蒂文斯亮鍬形蟲|*B5KTGREAK06TN*
++064-A · 03秋~|K|ACスティーブンスツヤクワガタ|(AC) Stevens' Glossy Stag Beetle|（AC）史蒂文斯亮鍬形蟲|*LJZPOZFR7JIU0*
++065 · 03秋~|B|クロゴホンヅノカブト|Black Five-horned Rhinoceros Beetle|黑五角大兜蟲|*BW5N3WRNEEQ1E*
++065-A · 03秋~|B|ACクロゴホンヅノカブト|(AC) Black Five-horned Rhinoceros Beetle|（AC）黑五角大兜蟲|*LUZU4SBV0IRQ8*
++066 · 03秋~|K|デリカトゥスマルバネクワガタ|Delicatus Round-winged Stag Beetle|精巧圓翅鍬形蟲|*BRITJYHT7NGKL*
++066-A · 03秋~|K|ACデリカトゥスマルバネクワガタ|(AC) Delicatus Round-winged Stag Beetle|（AC）精巧圓翅鍬形蟲|*LRWV2VQ3TOKQD*
++067 · 03秋~|B|パプアミツノカブト|Papua Three-horned Rhinoceros Beetle|巴布亞三角兜蟲|*BZRDID2RFYMU5*
++067-A · 03秋~|B|ACパプアミツノカブト|(AC) Papua Three-horned Rhinoceros Beetle|（AC）巴布亞三角兜蟲|*LDK21O5KBRWVI*
++033-CORO1 · 03秋~|B|ヒメカブト(スーパーアタック)|Small Rhinoceros Beetle (Super Attack)|姬兜蟲（超級攻擊）|*1UELN6TW2KE8U*
++MOVIE · 03秋~|K|スジブトヒラタクワガタ|Sujibuto Flat Stag Beetle|粗紋扁鍬形蟲|*BMGEOUOHQ7X7G*
++020-A · 03秋~|K|ACパラワンオオヒラタクワガタ|(AC) Palawan Giant Flat Stag Beetle|（AC）巴拉望大扁鍬形蟲|*LDROOEUVVFP73*
++032-A · 03秋~|B|ACモーレンカンプオオカブト|(AC) Moellenkamp's Rhinoceros Beetle|（AC）莫倫坎普大兜蟲|*LQRY0IMAIZJAD*
++006 · 03秋~|K|オオクワガタ|Japanese Giant Stag Beetle|日本大鍬形蟲|*B9NR4JT7626SW*
++006-A · 03秋~|K|ACオオクワガタ|(AC) Japanese Giant Stag Beetle|（AC）日本大鍬形蟲|*LYXKPOIYUDPF7*
++029 · 03秋~|K|タランドゥスツヤクワガタ(復活)|Tarandus Glossy Stag Beetle (Revival)|塔蘭杜斯亮鍬形蟲（復活）|*BGHFYPHKYNVUN*
++068 · 03秋~|K|フォルスターフタマタクワガタ|Forster's Forked Stag Beetle|福斯特叉角鍬形蟲|*BD0XB2BAJSQEL*
++068-A · 03秋~|K|ACフォルスターフタマタクワガタ|(AC) Forster's Forked Stag Beetle|（AC）福斯特叉角鍬形蟲|*LG2AJXBQABJ90*
++069 · 03秋~|B|マンディブラリスミツノサイカブト|Mandibularis Three-horned Rhinoceros Beetle|曼蒂布拉里斯三角犀兜蟲|*BYS17ABS2B61A*
++069-A · 03秋~|B|ACマンディブラリスミツノサイカブト|(AC) Mandibularis Three-horned Rhinoceros Beetle|（AC）曼蒂布拉里斯三角犀兜蟲|*LHDATI6EE9EIT*
++070 · 03秋~|B|クロパプアサンボンヅノカブト|Black Papua Three-horned Rhinoceros Beetle|黑巴布亞三角大兜蟲|*BCD16HH9MSNLL*
++070-A · 03秋~|B|ACクロパプアサンボンヅノカブト|(AC) Black Papua Three-horned Rhinoceros Beetle|（AC）黑巴布亞三角大兜蟲|*LT56C8XQERSQE*
++071 · 03秋~|K|アカアシクワガタ|Red-legged Stag Beetle|紅腳鍬形蟲|*BX3DGUHVVWGV9*
++071-A · 03秋~|K|ACアカアシクワガタ|(AC) Red-legged Stag Beetle|（AC）紅腳鍬形蟲|*LDYTI69JM4NCK*
++072 · 03秋~|B|ティティウスシロカブト|Titius White Rhinoceros Beetle|提提烏斯白兜蟲|*B5NTDJNXK5EB6*
++072-A · 03秋~|B|ACティティウスシロカブト|(AC) Titius White Rhinoceros Beetle|（AC）提提烏斯白兜蟲|*L4AE9IHURQH31*
++DS|S|アクティオンゾウカブトのたまご|Actaeon Elephant Beetle Egg|亞克泰翁象大兜蟲的蛋|*V2EEV1G4T7MDS*
++DS-SC · DS|K|ホペイオオクワガタ|Hopei Giant Stag Beetle|何氏大鍬形蟲|*MDBTLOW8ANDS1*
++019-B · B2007|B|ブラック博士のアクティオンゾウカブト|Dr. Black's Actaeon Elephant Beetle|布萊克博士的亞克泰翁象大兜蟲|*MC1A61XG5QBTF*
++007-N · B2007|B|ネブ博士のゴホンヅノカブト|Dr. Nebu's Five-horned Rhinoceros Beetle|奈布博士的五角大兜蟲|*MC1POPB2MNBTF*
++014-N · B2007|K|ネブ博士のエラフスホソアカクワガタ|Dr. Nebu's Elaphus Slender Red Stag Beetle|奈布博士的鹿角細赤鍬形蟲|*MC1TMH73TSBTF*
++015-M · B2007|B|ムシ王カブトムシ|Mushi-King Rhinoceros Beetle|蟲王獨角仙|*MC1F6HVNPZBTF*
++025-M · B2007|B|ムシ王ヒルトゥスヘラヅノカブト|Mushi-King Hirtus Spatula-horned Beetle|蟲王希爾圖斯匙角兜蟲|*MC1O7K4EPHBTF*
++005 · B2007|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*MB1LWE2EUEBTF*
++011 · B2007|K|ミヤマクワガタ|Mountain Stag Beetle|深山鍬形蟲|*MB1SNW7MSJBTF*
++016 · B2007|B|タイゴホンヅノカブト|Taigo Five-horned Rhinoceros Beetle|泰戈五角大兜蟲|*MB1RLNASX7BTF*
++031 · B2007|K|ブルマイスターツヤクワガタ|Burmeister's Glossy Stag Beetle|布爾邁斯特亮鍬形蟲|*MB1WGP36EYBTF*
++073 · B2007|B|ヘルクレスオキシデンタリス|Hercules Occidentalis|西方長戟大兜蟲|*MB1DYXIGH2BTF*
++074 · B2007|K|フェモラリスツヤクワガタ|Femoralis Glossy Stag Beetle|股亮鍬形蟲|*MB1TYAVXVBBTF*
++075 · B2007|K|ラティペニスツヤクワガタ|Latipennis Glossy Stag Beetle|寬翅亮鍬形蟲|*MB18R1LOMTBTF*
++076 · B2007|K|ストリアータツヤクワガタ|Striata Glossy Stag Beetle|條紋亮鍬形蟲|*MB1RNXDE8YBTF*
++077 · B2007|B|オキナワカブト|Okinawa Rhinoceros Beetle|沖繩兜蟲|*MB1JKF475QBTF*
++002 · 07夏|B|ヘルクレスオオカブト(=初期性格付前)|Hercules Beetle (Before initial personality)|長戟大兜蟲（初期性格賦予前）|*HLSPT20K03W03*
++002 · 07夏|B|ヘルクレスオオカブト|Hercules Beetle|長戟大兜蟲|*MB1CKPMZ3WRH5*
++003 · 07夏|K|グランディスオオクワガタ|Grandis Giant Stag Beetle|格蘭迪斯大鍬形蟲|*MB1GVI25OQRH5*
++006 · 07夏|K|オオクワガタ|Japanese Giant Stag Beetle|日本大鍬形蟲|*MB173D2PQWRH5*
++009 · 07夏|K|コクワガタ|Small Japanese Stag Beetle|小鍬形蟲|*MB1SI2AG8TRH5*
++012 · 07夏|K|ヒラタクワガタ|Flat Stag Beetle|扁鍬形蟲|*MB1HWESSMTRH5*
++017 · 07夏|B|グラントシロカブト|Grant's White Rhinoceros Beetle|格蘭特白兜蟲|*MB1K9PWE2ZRH5*
++020 · 07夏|K|パラワンオオヒラタクワガタ|Palawan Giant Flat Stag Beetle|巴拉望大扁鍬形蟲|*MB1S5QB7NIRH5*
++023 · 07夏|B|ネプチューンオオカブト|Neptune Rhinoceros Beetle|海王星大兜蟲|*MB1RKUP3H9RH5*
++037 · 07夏|B|サタンオオカブト|Satan Rhinoceros Beetle|撒旦大兜蟲|*MB1CJ9AJYSRH5*
++038 · 07夏|K|アルキデスオオヒラタクワガタ|Alcides Giant Flat Stag Beetle|阿爾奇德斯大扁鍬形蟲|*MB1K0SEFIBRH5*
++040 · 07夏|B|ヘルクレスリッキーブルー|Hercules Ricky Blue|長戟大兜蟲 里奇藍|*MB1RL766TLRH5*
++049 · 07夏|B|ヒルスシロカブト|Hirsus White Rhinoceros Beetle|希魯斯白兜蟲|*MB1H2OVI1RRH5*
++063 · 07夏|K|ティティウスヒラタクワガタ|Titius Flat Stag Beetle|提提烏斯扁鍬形蟲|*MB1GMVMDUARH5*
++071 · 07夏|K|アカアシクワガタ|Red-legged Stag Beetle|紅腳鍬形蟲|*MB1U8FVGY4RH5*
++072 · 07夏|B|ティティウスシロカブト|Titius White Rhinoceros Beetle|提提烏斯白兜蟲|*MB19GPAU72RH5*
++073 · 07夏|B|ヘルクレスオキシデンタリス|Hercules Occidentalis|西方長戟大兜蟲|*MB1DYXIGH2RH5*
++07夏|S|ヘルクレスのたまご（DSせんよう）|Hercules Beetle Egg (DS only)|長戟大兜蟲的蛋（DS專用）|*VOMLM80ZP0MDS*
++07夏|S|召喚カード(ナゲ)（DSせんよう）|Summon Card (Throw) (DS only)|召喚卡（投擲）（DS專用）|*MDXBNUF5JQDS1*
++07夏|S|召喚カード(ダゲキ)（DSせんよう）|Summon Card (Strike) (DS only)|召喚卡（打擊）（DS專用）|*MDXY9CY4F6DS1*
++07夏|S|召喚カード(ハサミ)（DSせんよう）|Summon Card (Pinch) (DS only)|召喚卡（夾擊）（DS專用）|*MDXHKY73D2DS1*
++015-S1 · 07夏|B|キング（カブトムシ）SA|King (Japanese Rhinoceros Beetle) SA|王者（獨角仙）SA|*ME1N3EW231RH5*
++MOVIE · 07F|K|スジブト（スジブトヒラタクワガタ）|Sujibuto (Sujibuto Flat Stag Beetle)|粗紋（粗紋扁鍬形蟲）|*BMGEOUOHQ7X7G*
++000 · 07F|S|ムシキング|Mushiking|蟲王|*MB1RLBZQYBMKF*
++002 · 07F|B|ヘルクレスオオカブト(黒)|Hercules Beetle (Black)|長戟大兜蟲（黑）|*MC1VP2MJ5HMKF*
++005 · 07F|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*MB1LWE2EUEMKF*
++006 · 07F|K|オオクワガタ|Japanese Giant Stag Beetle|日本大鍬形蟲|*MB173D2PQWMKF*
++011 · 07F|K|ミヤマクワガタ|Mountain Stag Beetle|深山鍬形蟲|*MB1SNW7MSJMKF*
++012 · 07F|K|ヒラタクワガタ|Flat Stag Beetle|扁鍬形蟲|*MB1HWESSMTMKF*
++015 · 07F|B|カブトムシ|Japanese Rhinoceros Beetle|獨角仙|*MB1A17YGT9MKF*
++016 · 07F|B|タイゴホンヅノカブト|Taigo Five-horned Rhinoceros Beetle|泰戈五角大兜蟲|*MB1RLNASX7MKF*
++029 · 07F|K|タランドゥスツヤクワガタ|Tarandus Glossy Stag Beetle|塔蘭杜斯亮鍬形蟲|*MB1B3N2X1HMKF*
++031 · 07F|K|ブルマイスターツヤクワガタ|Burmeister's Glossy Stag Beetle|布爾邁斯特亮鍬形蟲|*MB1WGP36EYMKF*
++068 · 07F|K|フォルスターフタマタクワガタ|Forster's Forked Stag Beetle|福斯特叉角鍬形蟲|*MB1MTXMYHSMKF*
++069 · 07F|B|マンディブラリスミツノサイカブト|Mandibularis Three-horned Rhinoceros Beetle|曼蒂布拉里斯三角犀兜蟲|*MB1K6L4ZCLMKF*
++070 · 07F|B|クロパプアサンボンヅノカブト|Black Papua Three-horned Rhinoceros Beetle|黑巴布亞三角大兜蟲|*MB1KS28JCFMKF*
++071 · 07F|K|アカアシクワガタ|Red-legged Stag Beetle|紅腳鍬形蟲|*MB1U8FVGY4MKF*
++072 · 07F|B|ティティウスシロカブト|Titius White Rhinoceros Beetle|提提烏斯白兜蟲|*MB19GPAU72MKF*
++073 · 07F|B|ヘルクレスオキシデンタリス(黒)|Hercules Occidentalis (Black)|西方長戟大兜蟲（黑）|*MC1HSFGZQBMKF*
++074 · 07F|K|フェモラリスツヤクワガタ|Femoralis Glossy Stag Beetle|股亮鍬形蟲|*MB1TYAVXVBMKF*
++075 · 07F|K|ラティペニスツヤクワガタ|Latipennis Glossy Stag Beetle|寬翅亮鍬形蟲|*MB18R1LOMTMKF*
++076 · 07F|K|ストリアータツヤクワガタ|Striata Glossy Stag Beetle|條紋亮鍬形蟲|*MB1RNXDE8YMKF*
++077 · 07F|B|オキナワカブト|Okinawa Rhinoceros Beetle|沖繩兜蟲|*MB1JKF475QMKF*
++080 · 5周年-1|K|ヘルマンミヤマクワガタ|Hermann's Mountain Stag Beetle|赫爾曼深山鍬形蟲|*MB1CVKY14RNCI*
++000 · 5周年-1|S|ムシキング(シークレット)|Mushiking (Secret)|蟲王（秘密）|*MB1RLBZQYBNCI*
++030 · 5周年-2|K|オウゴンオニクワガタ(シークレット=2003秋)|Golden Ogre Stag Beetle (Secret = 2003 Autumn)|金鬼鍬形蟲（秘密卡＝2003秋版）|*QW3TGALRXL0MJ*
++034 · 5周年-2|K|マンディブラリスフタマタクワガタ|Mandibularis Forked Stag Beetle|曼蒂布拉里斯叉角鍬形蟲|*MB1U715IFLNCI*
++078 · 5周年-2|B|パンカブト|Pan Rhinoceros Beetle|潘兜蟲|*MB1IKB7KXTNCI*
++079 · 5周年-2|K|パリーオオクワガタ|Parry's Giant Stag Beetle|帕里大鍬形蟲|*MB1MVMSK7DNCI*
++080 · 5周年-2|K|ドウイロクワガタ|Copper-colored Stag Beetle|銅色鍬形蟲|*MB1Q4UIT8CNCI*
++ロケテ|K|ギラファ（ロケテ）|Giraffe Saw Stag Beetle (Location test)|長頸鹿鋸鍬形蟲（試玩版）|*GIRAFFAV001*
++ロケテ|B|ヘルクレス（ロケテ）|Hercules Beetle (Location test)|長戟大兜蟲（試玩版）|*HERCULESB001*
++ロケテ|K|グランディス（ロケテ）|Grandis Giant Stag Beetle (Location test)|格蘭迪斯大鍬形蟲（試玩版）|*GRANDISV001*
++ロケテ|B|コーカサスオオカブト（ロケテ）|Caucasus Rhinoceros Beetle (Location test)|高加索大兜蟲（試玩版）|*CAUCASUSB001*
++ロケテ|B|アクティオン（ロケテ）|Actaeon Elephant Beetle (Location test)|亞克泰翁象大兜蟲（試玩版）|*AKUTYIONB001*
++ロケテ|K|パラワン（ロケテ）|Palawan Giant Flat Stag Beetle (Location test)|巴拉望大扁鍬形蟲（試玩版）|*PALAWANV001*
++ロケテ|B|エレファスゾウカブト(ロケテ)|Elephas Elephant Beetle (Location test)|象大兜蟲（試玩版）|*ZOUB001*
++ロケテ|K|セアカフタマタクワガタ(ロケテ)|Red-back Forked Stag Beetle (Location test)|赤背叉角鍬形蟲（試玩版）|*SEAKAV001*
++ロケテ|B|ネプチューンオオカブト(ロケテ)|Neptune Rhinoceros Beetle (Location test)|海王星大兜蟲（試玩版）|*NEPTUNEB001*
++ロケテ|K|オオクワガタ(ロケテ)|Japanese Giant Stag Beetle (Location test)|日本大鍬形蟲（試玩版）|*OOKUWAV001*
++ロケテ|K|ヒラタクワガタ(ロケテ)|Flat Stag Beetle (Location test)|扁鍬形蟲（試玩版）|*HIRATAV001*
++ロケテ|B|アトラスオオカブト(ロケテ)|Atlas Beetle (Location test)|阿特拉斯大兜蟲（試玩版）|*ATLASB001*
++ロケテ|K|エレファスホソアカクワガタ(ロケテ)|Elaphus Slender Red Stag Beetle (Location test)|鹿角細赤鍬形蟲（試玩版）|*HOSOAKAV001*
++ロケテ|K|ノコギリクワガタ(ロケテ)|Saw-toothed Stag Beetle (Location test)|鋸鍬形蟲（試玩版）|*JAPNOKOGIRIV001*
++ロケテ|K|メンガタクワガタ(ロケテ)|Mask Stag Beetle (Location test)|面具鍬形蟲（試玩版）|*MENGATAV001*
++ロケテ|B|ゴホンヅノカブト(ロケテ)|Five-horned Rhinoceros Beetle (Location test)|五角大兜蟲（試玩版）|*GOHONB001*
++ロケテ|B|グラントシロカブト(ロケテ)|Grant's White Rhinoceros Beetle (Location test)|格蘭特白兜蟲（試玩版）|*SHIROB001*
++ロケテ|B|カブトムシ(ロケテ)|Japanese Rhinoceros Beetle (Location test)|獨角仙（試玩版）|*JAPKABUTOB001*
++001 · 性格前|K|ギラファノコギリクワガタ|Giraffe Saw Stag Beetle|長頸鹿鋸鍬形蟲|*GRFCT20K03W02*
++002 · 性格前|B|ロングヘルクレス|Long Hercules Beetle|長戟大兜蟲（長角）|*HLSPT20K03W03*
++003 · 性格前|K|グランディス|Grandis Giant Stag Beetle|格蘭迪斯大鍬形蟲|*GRDGT18K04W01*
++004 · 性格前|B|コーカサスオオカブト|Caucasus Rhinoceros Beetle|高加索大兜蟲|*CCSPT18K04W03*
++005 · 性格前|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*EZOGT16K06W04*
++006 · 性格前|K|オオクワガタ|Japanese Giant Stag Beetle|日本大鍬形蟲|*OOKGT14K07W04*
++007 · 性格前|B|ゴホンヅノカブト|Five-horned Rhinoceros Beetle|五角大兜蟲|*GHDGT12K09W07*
++008 · 性格前|K|メンガタクワガタ|Mask Stag Beetle|面具鍬形蟲|*MKWGT10K10W07*
++009 · 性格前|K|コクワガタ|Small Japanese Stag Beetle|小鍬形蟲|*KKWGT10K10W10*
++010 · 性格前|K|セアカフタマタクワガタ|Red-back Forked Stag Beetle|赤背叉角鍬形蟲|*SAKCT16K06W05*
++011 · 性格前|K|ミヤマクワガタ|Mountain Stag Beetle|深山鍬形蟲|*MYMCT14K07W05*
++012 · 性格前|K|ヒラタクワガタ|Flat Stag Beetle|扁鍬形蟲|*HRTCT12K09W08*
++013 · 性格前|K|ノコギリクワガタ|Saw-toothed Stag Beetle|鋸鍬形蟲|*NOKCT12K09W11*
++014 · 性格前|K|エレファスホソアカクワガタ|Elaphus Slender Red Stag Beetle|鹿角細赤鍬形蟲|*EHACT10K10W08*
++015 · 性格前|B|カブトムシ|Japanese Rhinoceros Beetle|獨角仙|*KABPT12K09W09*
++016 · 性格前|B|タイゴホンヅノカブト|Taigo Five-horned Rhinoceros Beetle|泰戈五角大兜蟲|*TGDPT12K09W12*
++017 · 性格前|B|グラントシロカブト|Grant's White Rhinoceros Beetle|格蘭特白兜蟲|*GSRPT10K10W09*
++018 · 性格前|B|ノコギリタテヅノカブト|Saw Vertical-horned Rhinoceros Beetle|鋸直角大兜蟲|*NTDPT10K10W12*
++019 · 性格前|B|アクティオンゾウカブト|Actaeon Elephant Beetle|亞克泰翁象大兜蟲|*ACTGT20K03W01*
++020 · 性格前|K|パラワンオオヒラタクワガタ|Palawan Giant Flat Stag Beetle|巴拉望大扁鍬形蟲|*PWNCT18K04W02*
++021 · 性格前|B|メンガタカブト|Mask Rhinoceros Beetle|面具兜蟲|*MKBGT12K09W10*
++022 · 性格前|K|スペキオシスシカクワガタ|Speciosus Deer Stag Beetle|美麗鹿角鍬形蟲|*SPSCT10K10W11*
++023 · 性格前|B|ネプチューンオオカブト|Neptune Rhinoceros Beetle|海王星大兜蟲|*NEPPT16K06W06*
++024 · 性格前|B|アトラスオオカブト|Atlas Beetle|阿特拉斯大兜蟲|*ATLPT14K07W06*
++MC000 UR · 08-1|S|ムシキング|Mushiking|蟲王|*MA1X4KAZSACMO*
++MC000 HR · 08-1|S|ムシキング|Mushiking|蟲王|*MA1U05MGO6CMU*
++MC001 HR · 08-1|K|ギラファノコギリクワガタ|Giraffe Saw Stag Beetle|長頸鹿鋸鍬形蟲|*MA1P5CT1WLANB*
++MC001 EX · 08-1|K|ギラファノコギリクワガタ|Giraffe Saw Stag Beetle|長頸鹿鋸鍬形蟲|*MA19302PBCANC*
++MC003 HR · 08-1|K|グランディスオオクワガタ|Grandis Giant Stag Beetle|格蘭迪斯大鍬形蟲|*MA1V3P755VAOZ*
++MC003 EX · 08-1|K|グランディスオオクワガタ|Grandis Giant Stag Beetle|格蘭迪斯大鍬形蟲|*MA1A5BG0I4AOH*
++MC010 UR · 08-1|K|セアカフタマタクワガタ|Red-back Forked Stag Beetle|赤背叉角鍬形蟲|*MA1N5C8VR1B5T*
++MC010 HR · 08-1|K|セアカフタマタクワガタ|Red-back Forked Stag Beetle|赤背叉角鍬形蟲|*MA1570RF5NB50*
++MC010 EX · 08-1|K|セアカフタマタクワガタ|Red-back Forked Stag Beetle|赤背叉角鍬形蟲|*MA178KFVO5B5P*
++MC018 SR · 08-1|B|ノコギリタテヅノカブト|Saw Vertical-horned Rhinoceros Beetle|鋸直角大兜蟲|*MA1T0XUMSCBM6*
++MC022 SR · 08-1|K|スペキオシスシカクワガタ|Speciosus Deer Stag Beetle|美麗鹿角鍬形蟲|*MA1U28RGFGB4Y*
++MC024 SR · 08-1|B|アトラスオオカブト|Atlas Beetle|阿特拉斯大兜蟲|*MA1Z7UY7SXA3D*
++MC025 SR · 08-1|B|ヒルトゥスヘラヅノカブト|Hirtus Spatula-horned Beetle|希爾圖斯匙角兜蟲|*MA1P21SFEKC09*
++MC028 HR · 08-1|K|コガシラクワガタ|Small-head Stag Beetle|小頭鍬形蟲|*MA1441JS5IAVU*
++MC028 EX · 08-1|K|コガシラクワガタ|Small-head Stag Beetle|小頭鍬形蟲|*MA1R3NF0Q9AV3*
++MC032 HR · 08-1|B|モーレンカンプオオカブト|Moellenkamp's Rhinoceros Beetle|莫倫坎普大兜蟲|*MA1I55RB6LCRM*
++MC032 EX · 08-1|B|モーレンカンプオオカブト|Moellenkamp's Rhinoceros Beetle|莫倫坎普大兜蟲|*MA186TFV5ZCR7*
++MC038 UR · 08-1|K|アルキデスオオヒラタクワガタ|Alcides Giant Flat Stag Beetle|阿爾奇德斯大扁鍬形蟲|*MA103385YDA50*
++MC038 HR · 08-1|K|アルキデスオオヒラタクワガタ|Alcides Giant Flat Stag Beetle|阿爾奇德斯大扁鍬形蟲|*MA1H1A85C9A5X*
++MC038 EX · 08-1|K|アルキデスオオヒラタクワガタ|Alcides Giant Flat Stag Beetle|阿爾奇德斯大扁鍬形蟲|*MA1L5CBAH5A5K*
++MC042 N · 08-1|K|ファブリースノコギリクワガタ|Fabrice Saw Stag Beetle|法布里斯鋸鍬形蟲|*MA1S7FDU3AC1V*
++MC061 HR · 08-1|B|マルスゾウカブト|Mars Elephant Beetle|火星象大兜蟲|*MA1H6TRCVBCH0*
++MC061 EX · 08-1|B|マルスゾウカブト|Mars Elephant Beetle|火星象大兜蟲|*MA178TRVSKCHH*
++MC062 HR · 08-1|K|アルケスツヤクワガタ|Alces Glossy Stag Beetle|駝鹿亮鍬形蟲|*MA1O3A8Y9ZA6O*
++MC062 EX · 08-1|K|アルケスツヤクワガタ|Alces Glossy Stag Beetle|駝鹿亮鍬形蟲|*MA1R6WBC5LA6H*
++MC071 N · 08-1|K|アカアシクワガタ|Red-legged Stag Beetle|紅腳鍬形蟲|*MA1D01W484A0V*
++MC073 HR · 08-1|B|ヘルクレスオキシデンタリス|Hercules Occidentalis|西方長戟大兜蟲|*MA155NRPZ5CB3*
++MC073 EX · 08-1|B|ヘルクレスオキシデンタリス|Hercules Occidentalis|西方長戟大兜蟲|*MA1R2QM159CB0*
++MC082 HR · 08-1|B|ヘルクレスエクアトリアヌス|Hercules Aequatorianus|赤道長戟大兜蟲|*MA144X3PW9C8O*
++MC083 SR · 08-1|K|サバゲノコギリクワガタ|Savage's Saw Stag Beetle|薩瓦吉鋸鍬形蟲|*MA1Z0UCVM2AZS*
++MC083 N · 08-1|K|サバゲノコギリクワガタ|Savage's Saw Stag Beetle|薩瓦吉鋸鍬形蟲|*MA177FLIXVAZT*
++MC084 SR · 08-1|K|ルイスツノヒョウタンクワガタ|Lewis's Horned Gourd Stag Beetle|路易斯角瓠鍬形蟲|*MA1V4N1SM8CU4*
++08-1|B|革命軍カルコソマ隊隊長 モーレンカンプオオカブト|Revolutionary Army Chalcosoma Squad Captain: Moellenkamp's Rhinoceros Beetle|革命軍卡爾科索馬隊隊長 莫倫坎普大兜蟲|*MA155TAKF50HP*
++MC023-S1 · 08-1|B|革命軍ディナステス隊隊長 ネプチューンオオカブト|Revolutionary Army Dynastes Squad Captain: Neptune Rhinoceros Beetle|革命軍迪納斯特斯隊隊長 海王星大兜蟲|*MA1O0VA7ZS0E9*
++08-1|K|革命軍ヘクサトゥリウス隊隊長 セアカフタマタクワガタ|Revolutionary Army Hexarthrius Squad Captain: Red-back Forked Stag Beetle|革命軍赫克薩特里烏斯隊隊長 赤背叉角鍬形蟲|*MA1I7KJFPN0D4*
++08-1|K|革命軍ドルクス隊隊長 アルキデスオオヒラタクワガタ|Revolutionary Army Dorcus Squad Captain: Alcides Giant Flat Stag Beetle|革命軍多爾庫斯隊隊長 阿爾奇德斯大扁鍬形蟲|*MA1K1CJFWY0BP*
++08-1|S|正規軍からの援軍 ムシキング|Reinforcements from the Regular Army: Mushiking|正規軍的援軍 蟲王|*MA1K0E2G650GJ*
++08-1|B|革命軍メガソマ隊隊長 ギアスゾウカブト|Revolutionary Army Megasoma Squad Captain: Gyas Elephant Beetle|革命軍梅加索瑪隊隊長 蓋亞斯象大兜蟲|*MA1Y3P6J0C0FE*
++08-1|B|JMディグ専用コーカサスオオカブト|JM Dig's Caucasus Rhinoceros Beetle|JM迪格專用高加索大兜蟲|*MA1P4WE7ZE0L7*
++MC023-MKJ · 08-1|B|MKジョニー専用ネプチューンオオカブト|MK Johnny's Neptune Rhinoceros Beetle|MK喬尼專用海王星大兜蟲|*MA14086SOE0J2*
++08-1|K|JMフクチー専用アルキデスオオヒラタクワガタ|JM Fukuchi's Alcides Giant Flat Stag Beetle|JM福智專用阿爾奇德斯大扁鍬形蟲|*MA1T3A8LYP0KQ*
++000SP · 08-2|S|ムシキング|Mushiking|蟲王|*MA1Z2157SA0IC*
++MC000 UR · 08-2|S|ムシキング|Mushiking|蟲王|*MA2Z4KASAVCM4*
++MC000 HR · 08-2|S|ムシキング(止まる)|Mushiking (Perched)|蟲王（停留）|*MA2205MZSZCMN*
++MC000 HR · 08-2|S|ムシキング(飛行)|Mushiking (Flying)|蟲王（飛行）|*MA2Y05MZSZCML*
++MC009 EX · 08-2|K|コクワガタ|Small Japanese Stag Beetle|小鍬形蟲|*MA2H1CK5L8AWE*
++MC009 N · 08-2|K|コクワガタ|Small Japanese Stag Beetle|小鍬形蟲|*MA2C6NSILWAW6*
++MC011 EX · 08-2|K|ミヤマクワガタ|Mountain Stag Beetle|深山鍬形蟲|*MA2G2UK2P8CL6*
++MC011 N · 08-2|K|ミヤマクワガタ|Mountain Stag Beetle|深山鍬形蟲|*MA2W80MJPECLL*
++MC012 EX · 08-2|K|ヒラタクワガタ|Flat Stag Beetle|扁鍬形蟲|*MA2X4OK2VXBYS*
++MC012 N · 08-2|K|ヒラタクワガタ|Flat Stag Beetle|扁鍬形蟲|*MA2B30UBEUBYT*
++MC013 EX · 08-2|K|ノコギリクワガタ|Saw-toothed Stag Beetle|鋸鍬形蟲|*MA2T4UPTJHBKP*
++MC015 EX · 08-2|B|カブトムシ|Japanese Rhinoceros Beetle|獨角仙|*MA2N6O8SVDAI8*
++MC044 EX · 08-2|K|ハスタートノコギリクワガタ|Hastert Saw Stag Beetle|哈斯塔特鋸鍬形蟲|*MA2J57K54LBNB*
++MC044 N · 08-2|K|ハスタートノコギリクワガタ|Hastert Saw Stag Beetle|哈斯塔特鋸鍬形蟲|*MA2M09CL16BNR*
++MC047 EX · 08-2|B|サンボンヅノカブト|Three-horned Rhinoceros Beetle|三角大兜蟲|*MA2T8H14IVB1F*
++MC048 EX · 08-2|K|ムナコブクワガタ|Chest-knob Stag Beetle|胸瘤鍬形蟲|*MA2Q4CWGS3CNC*
++MC051 EX · 08-2|K|ミクラミヤマクワガタ|Mikura Mountain Stag Beetle|御藏島深山鍬形蟲|*MA2U3RJIY2CKJ*
++MC054 EX · 08-2|K|プラティオドンネブトクワガタ|Platyodon Stout Stag Beetle|扁齒粗壯鍬形蟲|*MA24610IIFC5Q*
++MC054 N · 08-2|K|プラティオドンネブトクワガタ|Platyodon Stout Stag Beetle|扁齒粗壯鍬形蟲|*MA2F79YLLYC55*
++MC060 EX · 08-2|K|パプアキンイロクワガタ|Papua Golden Stag Beetle|巴布亞金鍬形蟲|*MA207LLVIDBPE*
++MC067 N · 08-2|B|パプアミツノカブト|Papua Three-horned Rhinoceros Beetle|巴布亞三角兜蟲|*MA2E7QSYMGBQE*
++MC071 EX · 08-2|K|アカアシクワガタ|Red-legged Stag Beetle|紅腳鍬形蟲|*MA2P5G89X4A0L*
++MC077 EX · 08-2|B|オキナワカブト|Okinawa Rhinoceros Beetle|沖繩兜蟲|*MA224AJ6QCAG1*
++MC085 HR · 08-2|K|ニジイロクワガタ|Rainbow Stag Beetle|彩虹鍬形蟲|*MA2O4B590LBFG*
++MC085 RR · 08-2|K|ニジイロクワガタ（赤）|Rainbow Stag Beetle (Red)|彩虹鍬形蟲（紅）|*MA2U09AX0ZBI4*
++MC085 RR · 08-2|K|ニジイロクワガタ（青）|Rainbow Stag Beetle (Blue)|彩虹鍬形蟲（藍）|*MA2Y0XM90QBGM*
++MC085 RR · 08-2|K|ニジイロクワガタ（オレンジ）|Rainbow Stag Beetle (Orange)|彩虹鍬形蟲（橘）|*MA220XRX9SBHY*
++MC086 EX · 08-2|K|インペラトールホソアカクワガタ|Imperator Slender Red Stag Beetle|帝王細赤鍬形蟲|*MA2G6529DMA78*
++MC086 N · 08-2|K|インペラトールホソアカクワガタ|Imperator Slender Red Stag Beetle|帝王細赤鍬形蟲|*MA281JK9V9A7U*
++MC095 EX · 08-2|K|ヘルムスコツノクワガタ|Helms' Horned Stag Beetle|赫爾姆斯角鍬形蟲|*MA212Y7WIHCFP*
++KC001 · 08-2|S|セイヨウミツバチ|Western Honey Bee|西洋蜜蜂|*MA2J031134ZCA*
++KC002 · 08-2|S|カナブン|Flower Chafer|金龜子|*MA22003441Z4R*
++KC004 · 08-2|S|ナミアゲハ|Common Swallowtail|花鳳蝶|*MA2A042341ZFZ*
++KC006 · 08-2|S|ナナホシテントウ|Seven-spotted Ladybird|七星瓢蟲|*MA2P023204ZE8*
++KC007 · 08-2|S|クマバチ|Carpenter Bee|木蜂|*MA2J052442Z7D*
++KC008 · 08-2|S|ゲンジボタル|Genji Firefly|源氏螢|*MA2E052335Z96*
++KC009 · 08-2|S|メスクワガタ|Female Stag Beetle|雌鍬形蟲|*MA21053520ZH2*
++KC010 · 08-2|S|ゴマダラカミキリ|White-spotted Longhorn Beetle|星天牛|*MA27045302ZAP*
++KC011 · 08-2|S|アカスジキンカメムシ|Red-striped Jewel Bug|赤條金龜蝽|*MA28040511Z1J*
++KC012 · 08-2|S|オオスズメバチ|Giant Hornet|大虎頭蜂|*MA2H013523ZB2*
++KC013 · 08-2|S|クロオオアリ|Japanese Carpenter Ant|黑大螞蟻|*MA2O004455Z8A*
++KC014 · 08-2|S|ナガコガネグモ|Long-bellied Orb-weaver Spider|長腹金蜘蛛|*MA2X000114ZD5*
++KC015 · 08-2|S|オオゾウムシ|Giant Weevil|大象鼻蟲|*MA2B040424Z37*
++08-2|S|ニジノモンショウ|Rainbow Crest|彩虹紋章|*ML1DVPGHS68X1*
++08-2|B|改造コーカサスオオカブト プロトタイプ･アルファ|Modified Caucasus Rhinoceros Beetle Prototype Alpha|改造高加索大兜蟲 原型・阿爾法|*MA154KFCDA06G*
++08-2|B|改造コーカサスオオカブト プロトタイプ･ベータ|Modified Caucasus Rhinoceros Beetle Prototype Beta|改造高加索大兜蟲 原型・貝塔|*MA1K4CRBEW07D*
++MC004 HR · 08-3|B|コーカサスオオカブト|Caucasus Rhinoceros Beetle|高加索大兜蟲|*MA3Q4RA3IPATJ*
++MC004 EX · 08-3|B|コーカサスオオカブト|Caucasus Rhinoceros Beetle|高加索大兜蟲|*MA3L6389PYATM*
++MC005 UR · 08-3|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*MA3G1IFAZHACG*
++MC005 HR · 08-3|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*MA3U0NJFCBAC0*
++MC005 EX · 08-3|B|エレファスゾウカブト|Elephas Elephant Beetle|象大兜蟲|*MA3W6NJV5SACD*
++MC029 HR · 08-3|K|タランドゥスツヤクワガタ|Tarandus Glossy Stag Beetle|塔蘭杜斯亮鍬形蟲|*MA313C6PKDB9D*
++MC029 EX · 08-3|K|タランドゥスツヤクワガタ|Tarandus Glossy Stag Beetle|塔蘭杜斯亮鍬形蟲|*MA3S6MAE35B95*
++MC031 HR · 08-3|K|ブルマイスターツヤクワガタ|Burmeister's Glossy Stag Beetle|布爾邁斯特亮鍬形蟲|*MA3Q5EHEBNC68*
++MC031 EX · 08-3|K|ブルマイスターツヤクワガタ|Burmeister's Glossy Stag Beetle|布爾邁斯特亮鍬形蟲|*MA366QAVPAC6A*
++MC034 HR · 08-3|K|マンディブラリスフタマタクワガタ|Mandibularis Forked Stag Beetle|曼蒂布拉里斯叉角鍬形蟲|*MA3O3IS1B1CIF*
++MC034 EX · 08-3|K|マンディブラリスフタマタクワガタ|Mandibularis Forked Stag Beetle|曼蒂布拉里斯叉角鍬形蟲|*MA3S4EXEKLCI3*
++MC040 HR · 08-3|B|ヘルクレスリッキーブルー|Hercules Ricky Blue|長戟大兜蟲 里奇藍|*MA31506W3ZCDX*
++MC040 EX · 08-3|B|ヘルクレスリッキーブルー|Hercules Ricky Blue|長戟大兜蟲 里奇藍|*MA3W3A2VYECDO*
++MC055 HR · 08-3|B|ギアスゾウカブト|Gyas Elephant Beetle|蓋亞斯象大兜蟲|*MA323BY097AKS*
++MC055 EX · 08-3|B|ギアスゾウカブト|Gyas Elephant Beetle|蓋亞斯象大兜蟲|*MA3S1P6J9GAKO*
++MC074 HR · 08-3|K|フェモラリスツヤクワガタ|Femoralis Glossy Stag Beetle|股亮鍬形蟲|*MA3J35F9BYC3N*
++MC074 EX · 08-3|K|フェモラリスツヤクワガタ|Femoralis Glossy Stag Beetle|股亮鍬形蟲|*MA3B4O8X71C3R*
++MC078 HR · 08-3|B|パンカブト|Pan Rhinoceros Beetle|潘兜蟲|*MA3A6NF8R9BTK*
++MC078 EX · 08-3|B|パンカブト|Pan Rhinoceros Beetle|潘兜蟲|*MA33218F06BT7*
++MC086 SR · 08-3|K|インペラトールホソアカクワガタ|Imperator Slender Red Stag Beetle|帝王細赤鍬形蟲|*MA3N68LSQUA7B*
++MC087 SR · 08-3|K|アスタコイデスノコギリクワガタ|Astacoides Saw Stag Beetle|阿斯塔科伊德斯鋸鍬形蟲|*MA3N70DJBSA2P*
++MC088 UR · 08-3|K|ダイオウヒラタクワガタ(タンバリンアタックVer)|Emperor Flat Stag Beetle (Tambourine Attack Ver.)|大王扁鍬形蟲（鈴鼓攻擊版）|*MA373T8DLIB65*
++MC089 N · 08-3|K|メタリフェルホソアカクワガタ|Metallifer Slender Red Stag Beetle|金屬光澤細赤鍬形蟲|*MA3R6PH14MCOC*
++MC090 SR · 08-3|B|オオツヤヒサシサイカブト|Large Glossy Eaved Rhinoceros Beetle|大亮簷犀兜蟲|*MA3Q5G5A5IAFS*
++MC091 SR · 08-3|K|ガゼラツヤクワガタ|Gazella Glossy Stag Beetle|瞪羚亮鍬形蟲|*MA3I3A20DLAH7*
++MC092 SR · 08-3|B|ダビディスカブト|Davidis Beetle|戴維迪斯兜蟲|*MA322YFHGWB85*
++MC093 SR · 08-3|B|ピサロタテヅノカブト|Pizarro Vertical-horned Beetle|皮薩羅直角兜蟲|*MA3J69D77GBUJ*
++MC094 SR · 08-3|B|フンボルトヒナカブト|Humboldt Dwarf Rhinoceros Beetle|洪堡小兜蟲|*MA333QBVL0C78*
++MC095 SR · 08-3|K|ヘルムスコツノクワガタ|Helms' Horned Stag Beetle|赫爾姆斯角鍬形蟲|*MA3H2Q17LLCFK*
++08-3|W|クロスボンバー(みどり)|Cross Bomber (Green)|十字轟炸（綠）|*MA190JN7UVAXZ*
++08-3|W|クロスボンバー(みずいろ)|Cross Bomber (Light blue)|十字轟炸（水藍）|*MA1M32O39HAQ6*
++08-3|W|ローリングキリガクレ/シシオドシ(みどり)|Rolling Kirigakure / Shishi-odoshi (Green)|翻滾霧隱／鹿威（綠）|*MA1D6NSUS4AW6*
++08-3|W|ローリングキリガクレ/シシオドシ(みずいろ)|Rolling Kirigakure / Shishi-odoshi (Light blue)|翻滾霧隱／鹿威（水藍）|*MA1D01W484A0V*
++08-3|W|ランニングハヤブサ/ビクトリートライ(みどり)|Running Hayabusa / Victory Try (Green)|奔跑隼／勝利嘗試（綠）|*MA188EPWGHBKN*
++08-3|W|ランニングハヤブサ/ビクトリートライ(みずいろ)|Running Hayabusa / Victory Try (Light blue)|奔跑隼／勝利嘗試（水藍）|*MA1S7FDU3AC1V*
++08-3|W|トルネードダイシャリン/ブーメランインパクト(みどり)|Tornado Daisharin / Boomerang Impact (Green)|龍捲大車輪／迴旋鏢衝擊（綠）|*MA172U06DDAIM*
++08-3|W|トルネードダイシャリン/ブーメランインパクト(みずいろ)|Tornado Daisharin / Boomerang Impact (Light blue)|龍捲大車輪／迴旋鏢衝擊（水藍）|*MA1B5W5EIVB04*
++08-3|W|ダブルインパクト(みどり)|Double Impact (Green)|雙重衝擊（綠）|*MA3Q5EHEBNC68*
++08-3|W|ダブルインパクト(みずいろ)|Double Impact (Light blue)|雙重衝擊（水藍）|*MA3837AVXJBBW*
++08-3|W|ラリアット・トゥ・ラリアット/リバースハヤテ(みどり)|Lariat to Lariat / Reverse Hayate (Green)|臂擊對臂擊／反向疾風（綠）|*MA1660BUVSBWX*
++08-3|W|ラリアット・トゥ・ラリアット/リバースハヤテ(みずいろ)|Lariat to Lariat / Reverse Hayate (Light blue)|臂擊對臂擊／反向疾風（水藍）|*MA1E7383I4AU5*
++08-3|W|ツイン・エクストリーム・アタック(みどり)|Twin Extreme Attack (Green)|雙重極限攻擊（綠）|*MA1F7YSUMSBQW*
++08-3|W|ツイン・エクストリーム・アタック(みずいろ)|Twin Extreme Attack (Light blue)|雙重極限攻擊（水藍）|*MA1F7W07SFCJR*
++08-3|W|ツインショットガン(みどり)|Twin Shotgun (Green)|雙管霰彈槍（綠）|*MA1W58U1Q4BSZ*
++08-3|W|ツインショットガン(みずいろ)|Twin Shotgun (Light blue)|雙管霰彈槍（水藍）|*MA373T8DLIB65*
++MC000 HR · 08-4|S|ムシキング|Mushiking|蟲王|*MA4C082G5FCMK*
++MC004γ EX · 08-4|B|プロトタイプガンマ改造コーカサス|Prototype Gamma Modified Caucasus|原型伽瑪改造高加索|*MA1Q43PRPY08J*
++MC008 SR · 08-4|K|メンガタクワガタ|Mask Stag Beetle|面具鍬形蟲|*MA4Q67SWQACQX*
++MC014 SR · 08-4|K|エラフスホソアカクワガタ|Elaphus Slender Red Stag Beetle|鹿角細赤鍬形蟲|*MA3055SYBYAB7*
++MC017 HR · 08-4|B|グラントシロカブト|Grant's White Rhinoceros Beetle|格蘭特白兜蟲|*MA330VRXDSAPW*
++MC019 HR · 08-4|B|アクティオンゾウカブト|Actaeon Elephant Beetle|亞克泰翁象大兜蟲|*MA412N7LLBA1Y*
++MC019 EX · 08-4|B|アクティオンゾウカブト|Actaeon Elephant Beetle|亞克泰翁象大兜蟲|*MA4632D55SA1V*
++MC020 HR · 08-4|K|パラワンオオヒラタクワガタ|Palawan Giant Flat Stag Beetle|巴拉望大扁鍬形蟲|*MA4V3C8WJZBRM*
++MC023 UR · 08-4|B|ネプチューンオオカブト|Neptune Rhinoceros Beetle|海王星大兜蟲|*MA4T3VJHFDBJF*
++MC023 HR · 08-4|B|ネプチューンオオカブト|Neptune Rhinoceros Beetle|海王星大兜蟲|*MA4P022VPFBJ8*
++MC027 HR · 08-4|K|ラコダールツヤクワガタ|Lacordaire's Glossy Stag Beetle|拉科達爾亮鍬形蟲|*MA3P02JOPICSN*
++MC027 EX · 08-4|K|ラコダールツヤクワガタ|Lacordaire's Glossy Stag Beetle|拉科達爾亮鍬形蟲|*MA395VRIS0CSK*
++MC030 HR · 08-4|K|オウゴンオニクワガタ|Golden Ogre Stag Beetle|金鬼鍬形蟲|*MA4Y326FV5ADV*
++MC030 EX · 08-4|K|オウゴンオニクワガタ|Golden Ogre Stag Beetle|金鬼鍬形蟲|*MA47282IFSADX*
++MC036 SR · 08-4|K|マキシムスマルバネクワガタ|Maximus Round-winged Stag Beetle|最大圓翅鍬形蟲|*MA401MK1QSCGY*
++MC037 HR · 08-4|B|サタンオオカブト|Satan Rhinoceros Beetle|撒旦大兜蟲|*MA4K56N790AY5*
++MC037 EX · 08-4|B|サタンオオカブト|Satan Rhinoceros Beetle|撒旦大兜蟲|*MA4W6SENQXAYP*
++MC039 SR · 08-4|K|インペリアリスツヤクワガタ|Imperialis Glossy Stag Beetle|帝王亮鍬形蟲|*MA447NN53IA8G*
++MC041 SR · 08-4|B|アヌビスゾウカブト|Anubis Elephant Beetle|阿努比斯象大兜蟲|*MA4X8FLQU7A4B*
++MC050 SR · 08-4|B|カンターゴカクサイカブト|Kantago Pentagon Rhinoceros Beetle|坎塔戈五角犀兜蟲|*MA4P3MFSGLAJ0*
++MC053 SR · 08-4|K|キプルツヤクワガタ|Kipuru Glossy Stag Beetle|奇普魯亮鍬形蟲|*MA452O1IF4AM6*
++MC057 SR · 08-4|B|バックレイコフキカブト|Buckley's Powder Beetle|巴克利粉兜蟲|*MA4P3LKF3WBO0*
++MC059 SR · 08-4|B|ヒシガタタテヅノカブト|Diamond Vertical-horned Rhinoceros Beetle|菱形直角大兜蟲|*MA4T1MUXVHBVQ*
++MC064 SR · 08-4|K|スティーブンスツヤクワガタ|Stevens' Glossy Stag Beetle|史蒂文斯亮鍬形蟲|*MA4Z1OC47ZB2R*
++MC066 SR · 08-4|K|デリカトゥスマルバネクワガタ|Delicatus Round-winged Stag Beetle|精巧圓翅鍬形蟲|*MA4O6BWG6LBDH*
++KC006 EX · 08-4|S|ナナホシテントウ＋|Seven-spotted Ladybird +|七星瓢蟲 +|*MA4P144233ZE6*
++KC012 EX · 08-4|S|オオスズメバチ＋|Giant Hornet +|大虎頭蜂 +|*MA3H100034ZBT*
++KC014 EX · 08-4|S|ナガコガネグモ＋|Long-bellied Orb-weaver Spider +|長腹金蜘蛛 +|*MA4X120403ZD9*
++KC016 N · 08-4|S|クマバチ(グー)|Carpenter Bee (Rock)|木蜂（石頭）|*MA3I054013Z5U*
++UR · 08-4|W|マッスルパワー(みどり)|Muscle Power (Green)|肌肉力量（綠）|*MA4T3VJHFDBJF*
++UR · 08-4|W|マッスルパワー(みずいろ)|Muscle Power (Light blue)|肌肉力量（水藍）|*MA313C6PKDB9D*
++UR · 08-4|W|スウィープハンマー(みどり)|Sweep Hammer (Green)|橫掃鐵鎚（綠）|*MA103385YDA50*
++UR · 08-4|W|スウィープハンマー(みずいろ)|Sweep Hammer (Light blue)|橫掃鐵鎚（水藍）|*MA4V3C8WJZBRM*
++EX · 08-4|W|スウィープハンマー(みどり)|Sweep Hammer (Green)|橫掃鐵鎚（綠）|*MA1H1A85C9A5X*
++EX · 08-4|W|スウィープハンマー(みずいろ)|Sweep Hammer (Light blue)|橫掃鐵鎚（水藍）|*MA4910FCBNBRT*
++08-4|S|スーパームシキング(=レインボー000SP)|Super Mushiking (= Rainbow 000SP)|超級蟲王（＝彩虹000SP）|*MA1Z2157SA0IC*
++MCSP000 UR · 09-5|S|スーパームシキング(最大ムシ)|Super Mushiking (Biggest Bug)|超級蟲王（最大蟲）|*MA402BH71ZCVO*
++MCSP000 UR · 09-5|S|スーパームシキング(最強ムシ)|Super Mushiking (Strongest Bug)|超級蟲王（最強蟲）|*MA4G2BHKAVCVD*
++MC002 HR · 09-5|B|ヘルクレスオオカブト|Hercules Beetle|長戟大兜蟲|*MA4K3Q1H30C9O*
++MC002 EX · 09-5|B|ヘルクレスオオカブト|Hercules Beetle|長戟大兜蟲|*MA4L6EI7C5C9C*
++MC004P HR · 09-5|B|改造コーカサスオオカブト完全体|Modified Caucasus Rhinoceros Beetle (Complete Form)|改造高加索大兜蟲（完全體）|*MA1J4GQJIT090*
++MC008 EX · 09-5|K|メンガタクワガタ|Mask Stag Beetle|面具鍬形蟲|*MA4M792I5YCQV*
++MC020 EX · 09-5|K|パラワンオオヒラタクワガタ|Palawan Giant Flat Stag Beetle|巴拉望大扁鍬形蟲|*MA4910FCBNBRT*
++MC035 HR · 09-5|B|ケンタウルスオオカブト|Centaurus Rhinoceros Beetle|半人馬大兜蟲|*MA4J0NJ150AS9*
++MC035 EX · 09-5|B|ケンタウルスオオカブト|Centaurus Rhinoceros Beetle|半人馬大兜蟲|*MA4632FQR0ASY*
++MC043 HR · 09-5|K|ディディエールシカクワガタ|Didier's Deer Stag Beetle|迪迪埃鹿角鍬形蟲|*MA4H6U20L9BCT*
++MC043 EX · 09-5|K|ディディエールシカクワガタ|Didier's Deer Stag Beetle|迪迪埃鹿角鍬形蟲|*MA487B596JBC8*
++MC046 N · 09-5|K|フェイスタメルシワバネクワガタ|Feisthamel's Wrinkle-winged Stag Beetle|費斯塔梅爾皺翅鍬形蟲|*MA4R4SY9W9C2J*
++MC048 N · 09-5|K|ムナコブクワガタ|Chest-knob Stag Beetle|胸瘤鍬形蟲|*MA4C7C50GPCNE*
++MC054 EX · 09-5|K|プラティオドンネブトクワガタ|Platyodon Stout Stag Beetle|扁齒粗壯鍬形蟲|*MA4Y6T54QRC5C*
++MC057 N · 09-5|B|バックレイコフキカブト|Buckley's Powder Beetle|巴克利粉兜蟲|*MA4F7926S7BOH*
++MC058 HR · 09-5|B|ギガスサイカブト|Gigas Rhinoceros Beetle|巨型犀兜蟲|*MA4I3NRXJ1ALB*
++MC058 EX · 09-5|B|ギガスサイカブト|Gigas Rhinoceros Beetle|巨型犀兜蟲|*MA4842JQXCAL1*
++MC060 SR · 09-5|K|パプアキンイロクワガタ|Papua Golden Stag Beetle|巴布亞金鍬形蟲|*MA4X7YMFTZBPK*
++MC060 N · 09-5|K|パプアキンイロクワガタ|Papua Golden Stag Beetle|巴布亞金鍬形蟲|*MA474DBIVJBP2*
++MC067 N · 09-5|B|パプアミツノカブト|Papua Three-horned Rhinoceros Beetle|巴布亞三角兜蟲|*MA1F7YSUMSBQW*
++MC085 HR · 09-5|K|ニジイロクワガタ|Rainbow Stag Beetle|彩虹鍬形蟲|*MA4I49MJJLBF0*
++MC086 N · 09-5|K|インペラトールホソアカクワガタ|Imperator Slender Red Stag Beetle|帝王細赤鍬形蟲|*MA391LKZS9A7V*
++MC095 N · 09-5|K|ヘルムスコツノクワガタ|Helms' Horned Stag Beetle|赫爾姆斯角鍬形蟲|*MA3M489771CFQ*
++001 · わざ|W|ガンガンスマッシュ|Gangan Smash|猛烈重擊|*G0L01W001M000*
++002 · わざ|W|ドラゴンアタック|Dragon Attack|龍之攻擊|*G0L02W004M000*
++003 · わざ|W|ダンガン|Bullet|子彈|*G0L03W007M000*
++SP003 · わざ|W|SPダンガン|SP Bullet|SP 子彈|*UXKVE31LFSTIV*
++004 · わざ|W|ローリングスマッシュ|Rolling Smash|翻滾重擊|*G0L03W010M000*
++SP004 · わざ|W|SPローリングスマッシュ|SP Rolling Smash|SP 翻滾重擊|*U0KVES1LFSTIV*
++005 · わざ|W|必殺ふうじ|Special Move Seal|必殺封印|*G0L01W000M001*
++006 · わざ|W|最後の力|Last Strength|最後之力|*G0L02W000M004*
++007 · わざ|W|ブルロック|Bull Lock|公牛鎖|*C0L01W002M000*
++008 · わざ|W|ローリングクラッチホールド|Rolling Clutch Hold|翻滾夾緊|*C0L02W005M000*
++009 · わざ|W|カワセミハッグ|Kingfisher Hug|翠鳥擁抱|*C0L03W008M000*
++SP009 · わざ|W|SPカワセミハッグ|SP Kingfisher Hug|SP 翠鳥擁抱|*U9KVEHDLFSTIV*
++010 · わざ|W|ランニングカッター|Running Cutter|奔跑切割|*C0L03W011M000*
++SP010 · わざ|W|SPランニングカッター|SP Running Cutter|SP 奔跑切割|*UPKVEQDLFSTIV*
++011 · わざ|W|あいこやぶり|Draw Breaker|平手破解|*C0L03W000M002*
++012 · わざ|W|必殺よこく|Special Move Warning|必殺預告|*C0L01W000M005*
++013 · わざ|W|ローリングドライバー|Rolling Driver|翻滾驅動|*P0L01W003M000*
++014 · わざ|W|サイドスクリュースロー|Side Screw Throw|側旋投擲|*P0L02W006M000*
++015 · わざ|W|トルネードスロー|Tornado Throw|龍捲風投擲|*P0L03W009M000*
++SP015 · わざ|W|SPトルネードスロー|SP Tornado Throw|SP 龍捲風投擲|*UIKVVABLFSTIV*
++016 · わざ|W|サイドロックボム|Side Lock Bomb|側鎖炸彈|*P0L03W012M000*
++SP016 · わざ|W|SPサイドロックボム|SP Side Lock Bomb|SP 側鎖炸彈|*UHKVVTBLFSTIV*
++017 · わざ|W|あせらせ|Fluster|使對手焦躁|*P0L01W000M003*
++017 · わざ|W|あせらせ(新)|Fluster (New)|使對手焦躁（新版）|*RQ6472BDZL39S*
++018 · わざ|W|はんげきかいふく|Counter Recovery|反擊回復|*P0L02W000M006*
++019 · わざ|W|ダイシャリン|Giant Wheel (Daisharin)|大車輪|*VAUVE1BLFSTIV*
++SP019 · わざ|W|SPダイシャリン|SP Giant Wheel (Daisharin)|SP 大車輪|*UCKVVEBLFSTIV*
++020 · わざ|W|デビルスリーパー|Devil Sleeper|惡魔睡眠|*U6UVEKDLFSTDV*
++021 · わざ|W|かいふく|Recovery|回復|*V7UVOTBLFSS3V*
++022 · わざ|W|ヒャクレツケン|Hundred-Hit Fist|百裂拳|*U6UVEW1LFST3V*
++023 · わざ|W|クロスダイブ|Cross Dive|交叉俯衝|*GQ3JI7PNYPVTU*
++024 · わざ|W|サイクロンホイップ|Cyclone Whip|氣旋鞭擊|*Q4N6NFO9GB5EI*
++025 · わざ|W|ハヤテ|Hayate (Gale)|疾風|*3BGLOIAWWQHGR*
++SP025 · わざ|W|SPハヤテ|SP Hayate (Gale)|SP 疾風|*TD76QIRH2ANJ8*
++026 · わざ|W|とくしゅふうじ|Special Seal|特殊封印|*9UTQHIGDPWZVG*
++027 · わざ|W|あいこボーナス|Draw Bonus|平手加成|*I9E5LQFZ6A9GW*
++028 · わざ|W|こうげきダウン|Attack Down|攻擊下降|*51SPCNTCYWXEN*
++029 · わざ|W|まもりアップ|Defense Up|防禦上升|*G82YWFJAV4PK0*
++030 · わざ|W|あいの力|Power of Love|愛之力|*MQY5XT9GLHRLM*
++031 · わざ|W|Ｓ・Ａ・Ｓ|S.A.S.|S.A.S.|*EUGE30X2MIHTR*
++032 · わざ|W|コンプリートスマッシュ|Complete Smash|完全重擊|*PGAOBTLIIVLO2*
++033 · わざ|W|フォレストブリッジ|Forest Bridge|森林之橋|*U162DBKOPE6Z4*
++SP033 · わざ|W|SPフォレストブリッジ|SP Forest Bridge|SP 森林之橋|*K8DYWSHRMHCYK*
++034 · わざ|W|アースクエイクスロー|Earthquake Throw|地震投擲|*A6XDBT2DL67U7*
++035 · わざ|W|サブマリンアタック|Submarine Attack|潛艇攻擊|*5VTXWA2Y587E2*
++036 · わざ|W|ハヤブサ|Peregrine Falcon|隼|*AVAXXQDK1LBQP*
++SP036 · わざ|W|SPハヤブサ|SP Peregrine Falcon|SP 隼|*2GS5TPIHTIVBU*
++037 · わざ|W|ローリングクレイドル|Rolling Cradle|翻滾搖籃|*6PP3PSI57PWO5*
++038 · わざ|W|モールアタック|Mole Attack|鼹鼠攻擊|*NHW25DYQFUO7S*
++SP038 · わざ|W|SPモールアタック|SP Mole Attack|SP 鼹鼠攻擊|*K1AJQTRISGGQH*
++039 · わざ|W|リバーススラム|Reverse Slam|反向猛擊|*3MYA1Z3J06819*
++SP039 · わざ|W|SPリバーススラム|SP Reverse Slam|SP 反向猛擊|*YJU0YO4XTNE7Q*
++040 · わざ|W|サマーソルトプレス|Somersault Press|翻筋斗壓制|*UWTKXIMI1NV91*
++041 · わざ|W|アンデストラップ|Andes Trap|安地斯陷阱|*RW6YCQRHH921G*
++042 · わざ|W|トリプルスープレックス|Triple Suplex|三連後摔|*A8GU8YOK0TCBD*
++SP042 · わざ|W|SPトリプルスープレックス|SP Triple Suplex|SP 三連後摔|*I7EB9TFI5CH96*
++043 · わざ|W|カゲロウ|Kagerou (Mayfly)|蜉蝣|*HTISVGH1Q545Q*
++SP043 · わざ|W|SPカゲロウ|SP Kagerou (Mayfly)|SP 蜉蝣|*AL33DF5EN7W6S*
++000 · わざ|W|キングトルネードスロー|King Tornado Throw|王者龍捲風投擲|*JXS704SOJ67WF*
++044 · わざ|W|ダ・ブエルダ|Da Vuelta|大迴旋|*E27MUEAU8KYA1*
++045 · わざ|W|D･H･B|D.H.B.|D.H.B.|*EGRW0179JGOI7*
++SP045 · わざ|W|SP D･H･B|SP D.H.B.|SP D.H.B.|*H4TPPK452T2S2*
++046 · わざ|W|サーフィンライド|Surfing Ride|衝浪騎乘|*TV2TSJLRDRU6F*
++SP046 · わざ|W|SPサーフィンライド|SP Surfing Ride|SP 衝浪騎乘|*5EKV2U780QUAJ*
++047 · わざ|W|すてみのいちげき|Reckless Strike|捨身一擊|*Q9L6JLX3FOE8U*
++048 · わざ|W|Ｇ･ネックブリーカー|G Neck Breaker|G頸部破壞|*DILPBA5IQR91J*
++049 · わざ|W|ダイブボンバー|Dive Bomber|俯衝轟炸|*AZDJRWBZ01X1N*
++050 · わざ|W|ミストクラッシュ|Mist Crash|迷霧粉碎|*7XZ0X57B86174*
++SP050 · わざ|W|SPミストクラッシュ|SP Mist Crash|SP 迷霧粉碎|*ZXKRF3QJYADDG*
++051 · わざ|W|アクシズスピン|Axis Spin|軸旋|*R0GGKAG3EIC1T*
++SP051 · わざ|W|SPアクシズスピン|SP Axis Spin|SP 軸旋|*FK512ZE381GC7*
++052 · わざ|W|ばいがえし|Double Return|加倍奉還|*YGQ1NQCTMH6UV*
++わざ|S|Gプレイヤー|G Player|G玩家|*LICENSEGRTEST*
++わざ|S|Gチャンピオン|G Champion|G冠軍|*LICENSEPMAHCG*
++わざ|S|EDY|Edy|Edy|*EDYVEGJTVUJHR*
++わざ|S|Dr.NEBUマスターズ|Dr. Nebu Masters|奈布博士大師|*GBA6T2SOC5Z1J*
++わざ|S|MK･ジョニー　マスターズ|MK Johnny Masters|MK喬尼大師|*GBAKRQJCRBGMX*
++053 · わざ|W|バーニングバースト|Burning Burst|燃燒爆發|*WVBOTMNJ0VZDA*
++054 · わざ|W|アクセルグライド|Accel Glide|加速滑翔|*W54EE3ANJ9MZF*
++SP054 · わざ|W|SPアクセルグライド|SP Accel Glide|SP 加速滑翔|*WUZZ03DPVQ6E8*
++055 · わざ|W|ストライクバッグ|Strike Bag|打擊袋|*WTYIEHIVOETJB*
++SP055 · わざ|W|SPストライクバッグ|SP Strike Bag|SP 打擊袋|*WBEWH85NHDJGB*
++056 · わざ|W|ヘルクレススパイラル|Hercules Spiral|長戟螺旋|*W7LUNKHGXSRIE*
++057 · わざ|W|G・Gラッシュ|G.G. Rush|G.G.猛攻|*WZBKGZOMELR9F*
++058 · わざ|W|カサグルマ|Kazaguruma (Pinwheel)|風車|*WIGC3AUXOKE9I*
++SP058 · わざ|W|SPカザグルマ|SP Kazaguruma (Pinwheel)|SP 風車|*W9CIMEX2SYVTO*
++059 · わざ|W|エアロキャプチャー|Aero Capture|空中捕捉|*WEGTKDI3CG6G7*
++SP059 · わざ|W|SPエアロキャプチャー|SP Aero Capture|SP 空中捕捉|*WHDCIB7M4DY5D*
++SP000 · わざ|W|SPキングトルネードスロー|SP King Tornado Throw|SP 王者龍捲風投擲|*WAEQI9C8YJPTS*
++060 · わざ|W|マルスハンマー|Mars Hammer|火星鐵鎚|*WKUVURDCMLVBG*
++061 · わざ|W|サイズ|Scythe|大鐮刀|*W5LW6TZC234ME*
++062 · わざ|W|バックスピンブロー|Backspin Blow|後旋重擊|*WPPVLPQ4CBY30*
++063 · わざ|W|グリーンアロー|Green Arrow|綠箭|*W7A68RBX923TM*
++SP063 · わざ|W|SPグリーンアロー|SP Green Arrow|SP 綠箭|*WD3NOC68UGH3S*
++064 · わざ|W|エメラルドフロージョン|Emerald Frozion|翡翠冰封|*W78UAJM402EP0*
++SP064 · わざ|W|SPエメラルドフロージョン|SP Emerald Frozion|SP 翡翠冰封|*WK598MVUR7746*
++065 · わざ|W|シャークアタック|Shark Attack|鯊魚攻擊|*WEL9LOG5ZDKFC*
++SP065 · わざ|W|SPシャークアセック|SP Shark Attack|SP 鯊魚攻擊|*WRM86VHH51ND2*
++066 · わざ|W|AAA|AAA|AAA|*WBXGQWL0OR6IX*
++SP066 · わざ|W|SPAAA|SP AAA|SP AAA|*WG6IZ5EQ23FV0*
++SP002 · わざ|W|SPドラゴンアタック|SP Dragon Attack|SP 龍之攻擊|*WQGDVDT41TN71*
++067 · わざ|W|バッファロークラッシュ|Buffalo Crash|水牛衝撞|*WG970AC35QF7P*
++068 · わざ|W|タツマキ|Tornado (Tatsumaki)|龍捲|*WQ7L4TCZENK65*
++SP068 · わざ|W|SPタツマキ|SP Tornado (Tatsumaki)|SP 龍捲|*WDVQ0W3M46JHF*
++069 · わざ|W|ターンアンドターン|Turn and Turn|迴轉再迴轉|*WRABF50H5L3M8*
++070 · わざ|W|ヘッドスピンラッシュ|Headspin Rush|頭旋猛攻|*WDESHYINAEH9I*
++SP070 · わざ|W|SPヘッドスピンラッシュ|SP Headspin Rush|SP 頭旋猛攻|*WERJXW6VMERLO*
++071 · わざ|W|フウジン|Fujin (Wind God)|風神|*W68TTI69KW7BL*
++SP071 · わざ|W|SPフウジン|SP Fujin (Wind God)|SP 風神|*WQUBW7IARX4SN*
++072 · わざ|W|キリガクレ|Kirigakure (Hidden in Mist)|霧隱|*WTDPISK3S7QJ8*
++SP072 · わざ|W|SPキリガクレ|SP Kirigakure (Hidden in Mist)|SP 霧隱|*WXGDL91AEJQND*
++072 · わざ|W|ダッキングスルー|Ducking Through|閃避穿越|*WUHL0PYH60MQT*
++SP073 · わざ|W|SPダッキングスルー|SP Ducking Through|SP 閃避穿越|*WJGKRJVIH97TX*
++074 · わざ|W|ゆう気のいちげき|Courageous Strike|勇氣一擊|*WDS68TN7HIS1A*
++わざ|S|ムシ使いの証|Mushi Tamer's Badge|蟲使的證明|*GBA8ITXWKDPMT*
++002 · B2007|W|ドラゴンアタック|Dragon Attack|龍之攻擊|*MW1H53B4JLBTF*
++SP002 · B2007|W|SPドラゴンアタック|SP Dragon Attack|SP 龍之攻擊|*MS1P75VTUFBTF*
++003 · B2007|W|ダンガン|Bullet|子彈|*MW1ZNHUVQ8BTF*
++SP003 · B2007|W|SPダンガン|SP Bullet|SP 子彈|*MS14W8SI1RBTF*
++005 · B2007|W|必殺ふうじ|Special Move Seal|必殺封印|*MT1EIAXVJ4BTF*
++009 · B2007|W|カワセミハッグ|Kingfisher Hug|翠鳥擁抱|*MW1T36JYDLBTF*
++SP009 · B2007|W|SPカワセミハッグ|SP Kingfisher Hug|SP 翠鳥擁抱|*MS1A5YMYPDBTF*
++011 · B2007|W|あいこやぶり|Draw Breaker|平手破解|*MT1NQ6AC6MBTF*
++012 · B2007|W|必殺よこく|Special Move Warning|必殺預告|*MT1DVAYWD5BTF*
++015 · B2007|W|トルネードスロー|Tornado Throw|龍捲風投擲|*MW1ME4X6KBBTF*
++SP015 · B2007|W|SPトルネードスロー|SP Tornado Throw|SP 龍捲風投擲|*MS1X0IE8VXBTF*
++016 · B2007|W|サイドロックボム|Side Lock Bomb|側鎖炸彈|*MW1X85HCEGBTF*
++SP016 · B2007|W|SPサイドロックボム|SP Side Lock Bomb|SP 側鎖炸彈|*MS18NK7MSGBTF*
++017 · B2007|W|あせらせ|Fluster|使對手焦躁|*MT1NWT5VNUBTF*
++018 · B2007|W|はんげんきかいふく|Counter Recovery|反擊回復|*MT1LZS0S6GBTF*
++019 · B2007|W|ダイシャリン|Giant Wheel (Daisharin)|大車輪|*MW1SMFHA55BTF*
++SP019 · B2007|W|SPダイシャリン|SP Giant Wheel (Daisharin)|SP 大車輪|*MS122W4ZIBBTF*
++021 · B2007|W|かいふく|Recovery|回復|*MT1AL7ZV59BTF*
++023 · B2007|W|クロスダイブ|Cross Dive|交叉俯衝|*MW1N4FNRTOBTF*
++026 · B2007|W|とくしゅふうじ|Special Seal|特殊封印|*MT1HPC2U3KBTF*
++027 · B2007|W|あいこボーナス|Draw Bonus|平手加成|*MT1V574XO4BTF*
++028 · B2007|W|こうげきダウン|Attack Down|攻擊下降|*MT1SWNHK7EBTF*
++029 · B2007|W|まもりアップ|Defense Up|防禦上升|*MT16US3G45BTF*
++030 · B2007|W|あいの力|Power of Love|愛之力|*MT19HQCBDFBTF*
++040 · B2007|W|サマーソルトプレス|Somersault Press|翻筋斗壓制|*MW1HFJPL6YBTF*
++047 · B2007|W|すてみのいちげき|Reckless Strike|捨身一擊|*MT1ZVWJJTSBTF*
++052 · B2007|W|ばいがえし|Double Return|加倍奉還|*MT1DU6TIAQBTF*
++074 · B2007|W|ゆう気のいちげき|Courageous Strike|勇氣一擊|*MT1GAHIXIZBTF*
++075 · B2007|W|T4|T4|T4|*MW1KL6H4QLBTF*
++076 · B2007|W|VTブレイク|VT Break|VT破壞|*MW1G93HJF8BTF*
++077 · B2007|W|シンザンキョウ|Shinzankyo (Deep Mountain Gorge)|深山峽|*MW1VPMYENSBTF*
++SP077 · B2007|W|SPシンザンキョウ|SP Shinzankyo (Deep Mountain Gorge)|SP 深山峽|*MS1CXBL0T9BTF*
++078 · B2007|W|モンキーシュート|Monkey Shoot|猴子射擊|*MW1LSD9HLBBTF*
++SP078 · B2007|W|SPモンキーシュート|SP Monkey Shoot|SP 猴子射擊|*MS1E4NYT66BTF*
++079 · B2007|W|プロペラダイブクラッシュ|Propeller Dive Crash|螺旋槳俯衝撞擊|*MW1MPW95ESBTF*
++SP079 · B2007|W|SPプロペラダイブクラッシュ|SP Propeller Dive Crash|SP 螺旋槳俯衝撞擊|*MS12NC24QYBTF*
++080 · B2007|W|ウチナートルネード|Uchinaa Tornado|沖繩龍捲風|*MW1UT8JNYFBTF*
++SP080 · B2007|W|SPウチナートルネード|SP Uchinaa Tornado|SP 沖繩龍捲風|*MS1ESVX3NNBTF*
++001 · 07夏|W|ガンガンスマッシュ|Gangan Smash|猛烈重擊|*MW148SW0XARH5*
++004 · 07夏|W|ローリングスマッシュ|Rolling Smash|翻滾重擊|*MW1LW6SUEFRH5*
++SP004 · 07夏|W|SPローリングスマッシュ|SP Rolling Smash|SP 翻滾重擊|*MS166T05X9RH5*
++006 · 07夏|W|最後の力|Last Strength|最後之力|*MT12GJKNMURH5*
++007 · 07夏|W|ブルロック|Bull Lock|公牛鎖|*MW1NTO5G1JRH5*
++SP009 · 07夏|W|SPカワセミハッグ|SP Kingfisher Hug|SP 翠鳥擁抱|*MS1A5YMYPDRH5*
++014 · 07夏|W|サイドスクリュースロー|Side Screw Throw|側旋投擲|*MW1BJ3HCMTRH5*
++SP015 · 07夏|W|SPトルネードスロー|SP Tornado Throw|SP 龍捲風投擲|*MS1X0IE8VXRH5*
++017 · 07夏|W|あせらせ|Fluster|使對手焦躁|*MT1NWT5VNURH5*
++028 · 07夏|W|こうげきダウン|Attack Down|攻擊下降|*MT1SWNHK7ERH5*
++030 · 07夏|W|あいの力|Power of Love|愛之力|*MT19HQCBDFRH5*
++031 · 07夏|W|SAS|S.A.S.|S.A.S.|*MW1QFNZQBARH5*
++032 · 07夏|W|コンプリートスマッシュ|Complete Smash|完全重擊|*MW1Z3QCX5ZRH5*
++034 · 07夏|W|アースクエイクスロー|Earthquake Throw|地震投擲|*MW1CRSJ82IRH5*
++044 · 07夏|W|ダ･ブエルタ|Da Vuelta|大迴旋|*MW1TOECVGERH5*
++047 · 07夏|W|すてみのいちげき|Reckless Strike|捨身一擊|*MT1ZVWJJTSRH5*
++056 · 07夏|W|ヘルクレススパイラル|Hercules Spiral|長戟螺旋|*MW1UCJVWBIRH5*
++062 · 07夏|W|バックスピンブロー|Backspin Blow|後旋重擊|*MW1RGNLWODRH5*
++068 · 07夏|W|タツマキ|Tornado (Tatsumaki)|龍捲|*MW1R34YZ1HRH5*
++SP068 · 07夏|W|SPタツマキ|SP Tornado (Tatsumaki)|SP 龍捲|*MS17QU4VSXRH5*
++072 · 07夏|W|キリガクレ|Kirigakure (Hidden in Mist)|霧隱|*MW1CN6PWYWRH5*
++SP072 · 07夏|W|SPキリガクレ|SP Kirigakure (Hidden in Mist)|SP 霧隱|*MS1AX4JO3ORH5*
++073 · 07夏|W|ダッキングスルー|Ducking Through|閃避穿越|*MW1TENF9NLRH5*
++SP073 · 07夏|W|SPダッキングスルー|SP Ducking Through|SP 閃避穿越|*MS1P8WFYK9RH5*
++074 · 07夏|W|ゆうきのいちげき|Courageous Strike|勇氣一擊|*MT1GAHIXIZRH5*
++075 · 07夏|W|T4|T4|T4|*MW1KL6H4QLRH5*
++07夏|S|ムシキングゲームき（DSせんよう）|Mushiking Game Machine (DS only)|甲蟲王者遊戲機（DS專用）|*V2ZHNZZ5BZMDS*
++07夏|S|スペシャルなふく（DSせんよう）|Special Outfit (DS only)|特別服裝（DS專用）|*VRNIJZNZMMMDS*
++000 · 07F|W|キングトルネードスロー|King Tornado Throw|王者龍捲風投擲|*MW1VIP2P2AMKF*
++SP000 · 07F|W|SPキングトルネードスロー|SP King Tornado Throw|SP 王者龍捲風投擲|*MS1SPMHXSHMKF*
++009 · 07F|W|カワセミハッグ|Kingfisher Hug|翠鳥擁抱|*MW1T36JYDLMKF*
++016 · 07F|W|サイドロックボム|Side Lock Bomb|側鎖炸彈|*MW1X85HCEGMKF*
++023 · 07F|W|クロスダィブ|Cross Dive|交叉俯衝|*MW1N4FNRTOMKF*
++027 · 07F|W|あいこボーナス|Draw Bonus|平手加成|*MT1V574XO4MKF*
++028 · 07F|W|こうげきダウン|Attack Down|攻擊下降|*MT1SWNHK7EMKF*
++030 · 07F|W|あいの力|Power of Love|愛之力|*MT19HQCBDFMKF*
++047 · 07F|W|すてみのいちげき|Reckless Strike|捨身一擊|*MT1ZVWJJTSMKF*
++056 · 07F|W|ヘルクレススパイラル|Hercules Spiral|長戟螺旋|*MW1UCJVWBIMKF*
++067 · 07F|W|バッファロークラッシュ|Buffalo Crash|水牛衝撞|*MW1TODQ24ZMKF*
++068 · 07F|W|タツマキ|Tornado (Tatsumaki)|龍捲|*MW1R34YZ1HMKF*
++069 · 07F|W|ターンアンドターン|Turn and Turn|迴轉再迴轉|*MW1OXJ8GI5MKF*
++070 · 07F|W|ヘッドスピンラッシュ|Headspin Rush|頭旋猛攻|*MW1CKLTTK3MKF*
++SP070 · 07F|W|SPヘッドスピンラッシュ|SP Headspin Rush|SP 頭旋猛攻|*MS18W4KR0DMKF*
++071 · 07F|W|フウジン|Fujin (Wind God)|風神|*MW1DQYUPVCMKF*
++SP071 · 07F|W|SPフウジン|SP Fujin (Wind God)|SP 風神|*MS1MB2KDTKMKF*
++072 · 07F|W|キリガクレ|Kirigakure (Hidden in Mist)|霧隱|*MW1CN6PWYWMKF*
++SP073 · 07F|W|SPダッキングスルー|SP Ducking Through|SP 閃避穿越|*MS1P8WFYK9MKF*
++075 · 07F|W|T4|T4|T4|*MW1KL6H4QLMKF*
++076 · 07F|W|VTブレイク|VT Break|VT破壞|*MW1G93HJF8MKF*
++077 · 07F|W|シンザンキョウ|Shinzankyo (Deep Mountain Gorge)|深山峽|*MW1VPMYENSMKF*
++SP077 · 07F|W|SPシンザンキョウ|SP Shinzankyo (Deep Mountain Gorge)|SP 深山峽|*MS1CXBL0T9MKF*
++078 · 07F|W|モンキーシュート|Monkey Shoot|猴子射擊|*MW1LSD9HLBMKF*
++SP078 · 07F|W|SPモンキーシュート|SP Monkey Shoot|SP 猴子射擊|*MS1E4NYT66MKF*
++079 · 07F|W|プロペラダイブクラッシュ|Propeller Dive Crash|螺旋槳俯衝撞擊|*MW1MPW95ESMKF*
++SP079 · 07F|W|SPプロペラダイブクラッシュ|SP Propeller Dive Crash|SP 螺旋槳俯衝撞擊|*MS12NC24QYMKF*
++080 · 07F|W|ウチナートルネード|Uchinaa Tornado|沖繩龍捲風|*MW1UT8JNYFMKF*
++SP080 · 07F|W|SPウチナートルネード|SP Uchinaa Tornado|SP 沖繩龍捲風|*MS1ESVX3NNMKF*
++084 · 5周年-1|W|ゲキオリ|Gekiori|激折|*MW1GIJYH8ANCI*
++SP084 · 5周年-1|W|SPゲキオリ|SP Gekiori|SP 激折|*MS17BLU4UWNCI*
++081 · 5周年-2|W|マンディブクラッシュ|Mandib Crash|大顎粉碎|*MW1L2K6YV4NCI*
++082 · 5周年-2|W|ホットケーキミラクル|Hotcake Miracle|鬆餅奇蹟|*MW1HX4WALFNCI*
++083 · 5周年-2|W|ウィニングショット|Winning Shot|致勝一擊|*MW1BE69TPUNCI*
++SP083 · 5周年-2|W|SPウィニングショット|SP Winning Shot|SP 致勝一擊|*MS1NQYPAIRNCI*
++085 · 5周年-2|W|スティング|Sting|針刺|*MW1HPEACJENCI*
++SP085 · 5周年-2|W|SPスティング|SP Sting|SP 針刺|*MS1IM5A9PRNCI*
++DS|S|オシャレまじょゲームき(スパコレ専用)|Oshare Majo Game Machine (Super Collection only)|時尚魔女遊戲機（超級收藏專用）|*VCQ7KB3DNKMDS*
++DS|S|バトラーズゲームき(スパコレ専用)|Battlers Game Machine (Super Collection only)|Battlers遊戲機（超級收藏專用）|*V549K8MNBVMDS*
++008 · DS|W|ローリングクラッチホールド(スパコレ特典)|Rolling Clutch Hold (Super Collection bonus)|翻滾夾緊（超級收藏特典）|*MDWF7X4CWDDS1*
++044 · DS|W|ダ･ブエルタ(スパコレ特典)|Da Vuelta (Super Collection bonus)|大迴旋（超級收藏特典）|*MDWIUZAVAGDS1*
++068 · DS|W|タツマキ(スパコレ特典)|Tornado (Tatsumaki) (Super Collection bonus)|龍捲（超級收藏特典）|*MDWKIXK21TDS1*
 diff --git a/app/src/main/res/values-b+it/strings.xml b/app/src/main/res/values-b+it/strings.xml
 index 095de0e..b67975f 100644
 --- a/app/src/main/res/values-b+it/strings.xml
@@ -954,10 +1698,10 @@ index cfcfb8f..dae048a 100644
      
      <string-array name="console_type_options">
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 1cff217..6906347 100644
+index 1cff217..58ce270 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -151,6 +151,14 @@
+@@ -151,6 +151,19 @@
  
      <string name="pause">Pause</string>
      <string name="achievements">Achievements</string>
@@ -969,10 +1713,15 @@ index 1cff217..6906347 100644
 +    <string name="swipe_card_filter_outfit">Outfits 服裝</string>
 +    <string name="swipe_card_filter_shoes">Shoes 鞋</string>
 +    <string name="swipe_card_filter_special">Special 特殊卡</string>
++    <string name="swipe_card_filter_stag">Stag beetles 鍬形蟲</string>
++    <string name="swipe_card_filter_rhino">Rhino beetles 兜蟲</string>
++    <string name="swipe_card_filter_moves">Moves 招式</string>
++    <string name="swipe_card_game_love_and_berry">Love and Berry 時尚魔女</string>
++    <string name="swipe_card_game_mushiking">Mushiking 甲蟲王者</string>
      <string name="reset">Reset</string>
      <string name="exit">Exit</string>
  
-@@ -519,6 +527,7 @@
+@@ -519,6 +532,7 @@
          <item>Memory expansion</item>
          <item>Motion Pak (Homebrew)</item>
          <item>Motion Pak (Retail)</item>
